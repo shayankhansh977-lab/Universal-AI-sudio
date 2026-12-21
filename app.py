@@ -6,6 +6,7 @@ import plotly.express as px
 import pandas as pd
 import numpy as np
 import hashlib
+import json
 
 from sklearn.metrics import confusion_matrix
 
@@ -16,10 +17,12 @@ from ml_engine.automl import (
     clean_dataset,
     detect_task,
     preprocess_dataset,
-    get_preprocessing_info,
     train_models,
     export_model
 )
+
+from ml_engine.prediction_generator import generate_prediction_code
+from ml_engine.package_exporter import create_project_zip
 
 
 # =====================================================
@@ -40,12 +43,16 @@ st.set_page_config(
 
 st.markdown("""
 <style>
+
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
 :root {
     --bg: #090D19;
     --purple: #9675FF;
     --cyan: #43D9E8;
+    --text-primary: #F5F3FF;
+    --text-secondary: #D1D9EB;
+    --text-muted: #AAB6CE;
 }
 
 .stApp {
@@ -54,6 +61,7 @@ st.markdown("""
         radial-gradient(ellipse at 90% 10%, rgba(40,180,210,.08), transparent 30%),
         var(--bg);
     font-family: 'Inter', sans-serif;
+    color: var(--text-primary) !important;
 }
 
 [data-testid="stHeader"] {
@@ -66,9 +74,295 @@ st.markdown("""
     padding-bottom: 3rem;
 }
 
+/* =====================================================
+   TEXT VISIBILITY
+===================================================== */
+
+.stApp p,
+.stApp li,
+.stApp label,
+.stApp h1,
+.stApp h2,
+.stApp h3,
+.stApp h4,
+.stApp h5,
+.stApp h6 {
+    font-family: 'Inter', sans-serif;
+}
+
+.stApp h1,
+.stApp h2,
+.stApp h3,
+.stApp h4,
+.stApp h5,
+.stApp h6 {
+    color: #F5F3FF !important;
+    opacity: 1 !important;
+    font-weight: 700 !important;
+}
+
+.stApp [data-testid="stMarkdownContainer"] p,
+.stApp [data-testid="stMarkdownContainer"] li {
+    color: #E2E8F0 !important;
+    opacity: 1 !important;
+}
+
+.stApp [data-testid="stWidgetLabel"],
+.stApp [data-testid="stWidgetLabel"] p,
+.stApp [data-testid="stWidgetLabel"] label {
+    color: #F0F2FF !important;
+    opacity: 1 !important;
+    font-weight: 600 !important;
+}
+
+.stApp [data-testid="stCaptionContainer"],
+.stApp [data-testid="stCaptionContainer"] p {
+    color: #BFCBE0 !important;
+    opacity: 1 !important;
+}
+
+.stApp strong,
+.stApp b {
+    color: #FFFFFF !important;
+}
+
+.stApp [data-testid="stExpander"] summary,
+.stApp [data-testid="stExpander"] summary p {
+    color: #FFFFFF !important;
+    opacity: 1 !important;
+}
+
+/* =====================================================
+   ALERTS
+===================================================== */
+
+.stApp [data-testid="stAlert"] {
+    background: rgba(40, 65, 110, 0.30) !important;
+    border: 1px solid rgba(120, 145, 220, 0.35) !important;
+    border-radius: 12px !important;
+}
+
+.stApp [data-testid="stAlert"] p,
+.stApp [data-testid="stAlert"] span {
+    color: #F0F4FF !important;
+    opacity: 1 !important;
+}
+
+/* =====================================================
+   METRICS
+===================================================== */
+
+.stApp [data-testid="stMetricLabel"],
+.stApp [data-testid="stMetricLabel"] p {
+    color: #C5D0E5 !important;
+}
+
+.stApp [data-testid="stMetricValue"] {
+    color: #FFFFFF !important;
+}
+
+/* =====================================================
+   INPUTS
+===================================================== */
+
+.stApp input,
+.stApp textarea {
+    color: #182033 !important;
+    background-color: #FFFFFF !important;
+    border-radius: 8px !important;
+}
+
+/* Selectbox */
+
+.stApp [data-baseweb="select"] > div {
+    color: #182033 !important;
+}
+
+[data-baseweb="popover"] li,
+[data-baseweb="menu"] li,
+[data-baseweb="menu"] div {
+    color: #182033 !important;
+}
+
+/* =====================================================
+   FILE UPLOADER
+===================================================== */
+
+.stApp [data-testid="stFileUploader"] {
+    width: 100%;
+    color: #FFFFFF !important;
+}
+
+/* Dropzone */
+
+.stApp [data-testid="stFileUploaderDropzone"] {
+    background: linear-gradient(
+        135deg,
+        #171F35,
+        #202B48
+    ) !important;
+    border: 2px dashed #8976E8 !important;
+    border-radius: 16px !important;
+    padding: 25px !important;
+    transition: all .25s ease !important;
+}
+
+.stApp [data-testid="stFileUploaderDropzone"]:hover {
+    border-color: #43D9E8 !important;
+    background: linear-gradient(
+        135deg,
+        #202944,
+        #263653
+    ) !important;
+    box-shadow: 0 8px 25px rgba(100, 90, 220, .16);
+}
+
+/* Uploader text */
+
+.stApp [data-testid="stFileUploaderDropzone"] p,
+.stApp [data-testid="stFileUploaderDropzone"] span,
+.stApp [data-testid="stFileUploaderDropzone"] small,
+.stApp [data-testid="stFileUploaderDropzone"] div {
+    color: #F0F3FF !important;
+    opacity: 1 !important;
+}
+
+/* Fix Material upload icon.
+   Prevents icon names such as "upload" from appearing as text. */
+
+.stApp [data-testid="stFileUploader"] .material-symbols-rounded,
+.stApp [data-testid="stFileUploader"] [data-testid="stIconMaterial"] {
+    font-family: "Material Symbols Rounded" !important;
+    font-weight: normal !important;
+    font-style: normal !important;
+    font-size: 20px !important;
+    line-height: 1 !important;
+    letter-spacing: normal !important;
+    text-transform: none !important;
+    white-space: nowrap !important;
+    word-wrap: normal !important;
+    direction: ltr !important;
+    -webkit-font-feature-settings: 'liga';
+    -webkit-font-smoothing: antialiased;
+}
+
+/* Browse files button */
+
+.stApp [data-testid="stFileUploaderDropzone"] button {
+    background: linear-gradient(
+        100deg,
+        #7657E8,
+        #477DEB
+    ) !important;
+    border: 1px solid rgba(190, 175, 255, .35) !important;
+    border-radius: 10px !important;
+    color: #FFFFFF !important;
+    font-weight: 700 !important;
+    padding: 7px 18px !important;
+}
+
+.stApp [data-testid="stFileUploaderDropzone"] button * {
+    color: #FFFFFF !important;
+    opacity: 1 !important;
+}
+
+.stApp [data-testid="stFileUploaderDropzone"] button:hover {
+    background: linear-gradient(
+        100deg,
+        #947AFF,
+        #43BBD9
+    ) !important;
+    border-color: #B9AAFF !important;
+}
+
+/* Uploaded file details */
+
+.stApp [data-testid="stFileUploader"] section,
+.stApp [data-testid="stFileUploader"] section span,
+.stApp [data-testid="stFileUploader"] section small {
+    color: #E8EDFF !important;
+    opacity: 1 !important;
+}
+
+.stApp [data-testid="stFileUploader"] label {
+    color: #FFFFFF !important;
+    font-weight: 600 !important;
+}
+
+/* Hide unwanted empty uploader input elements */
+
+.stApp [data-testid="stFileUploader"] input[type="file"] {
+    color: transparent !important;
+    background: transparent !important;
+}
+
+/* =====================================================
+   DATAFRAMES
+===================================================== */
+
+.stApp [data-testid="stDataFrame"] {
+    border: 1px solid rgba(145,160,205,.18);
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+/* =====================================================
+   BUTTONS
+===================================================== */
+
+.stButton > button {
+    border-radius: 10px;
+    border: 1px solid rgba(150,120,255,.35);
+    background: linear-gradient(
+        100deg,
+        #7657E8,
+        #477DEB
+    );
+    color: #FFFFFF !important;
+    font-weight: 700;
+    transition: .2s;
+}
+
+.stButton > button:hover {
+    border-color: #A995FF;
+    color: #FFFFFF !important;
+    box-shadow: 0 5px 20px rgba(120,90,240,.25);
+}
+
+.stDownloadButton > button {
+    color: #FFFFFF !important;
+    background: linear-gradient(
+        100deg,
+        #7657E8,
+        #477DEB
+    ) !important;
+}
+
+.stDownloadButton > button * {
+    color: #FFFFFF !important;
+}
+
+/* =====================================================
+   SIDEBAR
+===================================================== */
+
 [data-testid="stSidebar"] {
     background: #0D1322;
     border-right: 1px solid rgba(150,160,200,.12);
+}
+
+[data-testid="stSidebar"] p,
+[data-testid="stSidebar"] span,
+[data-testid="stSidebar"] label,
+[data-testid="stSidebar"] small,
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] {
+    color: #E8EDFF !important;
+    opacity: 1 !important;
+}
+
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"],
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {
+    color: #BFCBE0 !important;
 }
 
 .brand {
@@ -81,7 +375,7 @@ st.markdown("""
 }
 
 .brand-sub {
-    color: #7986A5;
+    color: #AAB6CE;
     font-size: 10px;
     letter-spacing: 2px;
     margin-top: 5px;
@@ -97,6 +391,10 @@ st.markdown("""
     box-shadow: 0 8px 28px rgba(75,65,190,.16);
 }
 
+/* =====================================================
+   DASHBOARD COMPONENTS
+===================================================== */
+
 .hero {
     padding: 36px;
     border: 1px solid rgba(150,125,255,.25);
@@ -109,7 +407,7 @@ st.markdown("""
 }
 
 .hero-tag {
-    color: #A995FF;
+    color: #BDAAFF;
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 2px;
@@ -118,12 +416,12 @@ st.markdown("""
 .section-title {
     font-size: 19px;
     font-weight: 700;
-    color: #F3F4FF;
+    color: #F3F4FF !important;
     margin: 25px 0 5px;
 }
 
 .section-desc {
-    color: #8C98B2;
+    color: #C0CBE0 !important;
     font-size: 12px;
     margin-bottom: 18px;
 }
@@ -131,9 +429,11 @@ st.markdown("""
 .glass-card {
     position: relative;
     overflow: hidden;
-    background: linear-gradient(145deg,
+    background: linear-gradient(
+        145deg,
         rgba(27,36,60,.92),
-        rgba(16,23,41,.92));
+        rgba(16,23,41,.92)
+    );
     border: 1px solid rgba(145,160,205,.15);
     border-radius: 17px;
     padding: 22px;
@@ -158,21 +458,21 @@ st.markdown("""
 
 .metric-label {
     font-size: 11px;
-    color: #98A4C0;
+    color: #C5D0E5 !important;
     font-weight: 600;
     letter-spacing: 1px;
 }
 
 .metric-value {
     font-size: 27px;
-    color: #FFFFFF;
+    color: #FFFFFF !important;
     font-weight: 800;
     margin-top: 12px;
 }
 
 .metric-note {
     font-size: 11px;
-    color: #8491AE;
+    color: #BFCBE0 !important;
     margin-top: 5px;
 }
 
@@ -183,7 +483,7 @@ st.markdown("""
 }
 
 .engine-name {
-    color: #F3F3FF;
+    color: #F3F3FF !important;
     font-size: 16px;
     font-weight: 700;
     margin-bottom: 9px;
@@ -191,7 +491,7 @@ st.markdown("""
 }
 
 .engine-desc {
-    color: #929DB6;
+    color: #C5CEE0 !important;
     font-size: 12px;
     line-height: 1.8;
     min-height: 65px;
@@ -199,7 +499,7 @@ st.markdown("""
 
 .engine-tag {
     display: inline-block;
-    color: #B7A4FF;
+    color: #D5C9FF !important;
     background: rgba(150,117,255,.13);
     padding: 7px 10px;
     border-radius: 20px;
@@ -209,38 +509,19 @@ st.markdown("""
 }
 
 .status-dot {
-    color: #43D9A0;
+    color: #43D9A0 !important;
 }
 
 .footer {
     text-align: center;
     font-size: 10px;
-    color: #66728E;
+    color: #BFCBE0 !important;
     padding: 30px 0 5px;
     letter-spacing: 1px;
 }
 
-.stButton > button {
-    border-radius: 10px;
-    border: 1px solid rgba(150,120,255,.35);
-    background: linear-gradient(100deg,#7657E8,#477DEB);
-    color: white;
-    font-weight: 700;
-    transition: .2s;
-}
-
-.stButton > button:hover {
-    border-color: #A995FF;
-    color: white;
-    box-shadow: 0 5px 20px rgba(120,90,240,.25);
-}
-
-[data-testid="stRadio"] label {
-    color: #AAB5CE !important;
-}
-
 hr {
-    border-color: rgba(145,160,205,.13);
+    border-color: rgba(145,160,205,.20);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -248,6 +529,7 @@ hr {
         transition: none !important;
     }
 }
+
 </style>
 """, unsafe_allow_html=True)
 
@@ -287,6 +569,7 @@ components.html("""
 
         const style = doc.createElement("style");
         style.id = "uas-effects-style";
+
         style.textContent = `
             .glass-card.uas-clicked {
                 animation: uasClick .35s ease;
@@ -302,6 +585,7 @@ components.html("""
                 cursor: default;
             }
         `;
+
         doc.head.appendChild(style);
 
         let mouseX = -500;
@@ -418,9 +702,7 @@ for key, value in defaults.items():
 # =====================================================
 
 def get_file_signature(uploaded_file):
-    return hashlib.md5(
-        uploaded_file.getvalue()
-    ).hexdigest()
+    return hashlib.md5(uploaded_file.getvalue()).hexdigest()
 
 
 def display_metric(label, value, note=""):
@@ -433,22 +715,20 @@ def display_metric(label, value, note=""):
     """, unsafe_allow_html=True)
 
 
-def dataframe_download(df, filename):
-    csv_data = df.to_csv(
-        index=False
-    ).encode("utf-8-sig")
+def dataframe_download(df, filename, key):
+    csv_data = df.to_csv(index=False).encode("utf-8-sig")
 
     st.download_button(
         "⬇ Download CSV",
         data=csv_data,
         file_name=filename,
         mime="text/csv",
+        key=key,
         use_container_width=True
     )
 
 
 def reset_dataset_results():
-
     st.session_state.ml_cleaned_df = None
     st.session_state.ml_clean_report = None
 
@@ -458,6 +738,35 @@ def reset_dataset_results():
     st.session_state.ml_preprocessed_df = None
     st.session_state.ml_preprocessing_info = None
     st.session_state.ml_preprocessing_signature = None
+
+
+def normalize_scaling(scaling):
+    if scaling == "No Scaling":
+        return "None"
+    return scaling
+
+
+def get_model_info(result):
+    return {
+        "platform": "Universal AI Studio",
+        "model_name": result["best_model_name"],
+        "task": result["task"],
+        "target_column": result["target_column"],
+        "feature_columns": result["feature_columns"],
+        "encoding": result["encoding"],
+        "scaling": result["scaling"],
+        "test_size": result["test_size"],
+        "cross_validation_score": result["cv_score"],
+        "metrics": result["best_metrics"]
+    }
+
+
+def get_prediction_code():
+    return generate_prediction_code()
+
+
+def safe_json(data):
+    return json.dumps(data, indent=4, default=str)
 
 
 # =====================================================
@@ -528,16 +837,16 @@ if page == "Dashboard":
 
     st.markdown(
         '<div class="section-title">Platform Overview</div>'
-        '<div class="section-desc">Your AI workspace at a glance</div>',
+        '<div class="section-desc">A quick overview of your AI workspace.</div>',
         unsafe_allow_html=True
     )
 
     metrics = [
-        ("AI ENGINES", "03", "ML • CV • DL"),
+        ("AI ENGINES", "03", "Machine Learning • Computer Vision • Deep Learning"),
         (
             "TRAINED MODELS",
             str(st.session_state.ml_trained_count).zfill(2),
-            "Models created in this session"
+            "Models trained in this session"
         ),
         (
             "DATASETS",
@@ -555,7 +864,7 @@ if page == "Dashboard":
 
     st.markdown(
         '<div class="section-title">Explore AI Engines</div>'
-        '<div class="section-desc">Select an engine to start your AI workflow</div>',
+        '<div class="section-desc">Choose an engine to start working.</div>',
         unsafe_allow_html=True
     )
 
@@ -563,20 +872,20 @@ if page == "Dashboard":
         (
             "📊",
             "Machine Learning",
-            "Analyze datasets, preprocess data, train models, compare performance and export predictions.",
+            "Upload datasets, clean data, explore patterns, train models and export the best model.",
             "ENGINE AVAILABLE"
         ),
         (
             "👁️",
             "Computer Vision",
-            "Analyze images, detect objects, process videos and build visual AI applications.",
-            "MODULE IN DEVELOPMENT"
+            "Analyze images, detect objects and process videos.",
+            "COMING IN NEXT DEVELOPMENT STAGE"
         ),
         (
             "🧠",
             "Deep Learning",
-            "Train neural networks, build CNN models and apply transfer learning.",
-            "MODULE IN DEVELOPMENT"
+            "Build neural networks, train CNN models and use transfer learning.",
+            "COMING IN NEXT DEVELOPMENT STAGE"
         )
     ]
 
@@ -595,13 +904,17 @@ if page == "Dashboard":
 
     st.markdown(
         '<div class="section-title">Workspace Activity</div>'
-        '<div class="section-desc">Your platform development status</div>',
+        '<div class="section-desc">Current platform development status.</div>',
         unsafe_allow_html=True
     )
 
     st.markdown("""
     <div class="glass-card">
         <div class="metric-label">UNIVERSAL AI STUDIO MVP</div>
+        <div class="metric-note">
+            Machine Learning workflow is available.
+            Computer Vision and Deep Learning modules are under development.
+        </div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -615,20 +928,24 @@ elif page == "Machine Learning":
     st.title("📊 Machine Learning Engine")
 
     st.caption(
-        "Upload your dataset, clean and preprocess data, "
-        "train ML models and generate predictions."
+        "Upload a dataset, clean and prepare the data, explore it, "
+        "train multiple ML models and export the best-performing model."
     )
 
     st.divider()
 
-    # -------------------------------------------------
+    # =================================================
     # 01 DATASET UPLOAD
-    # -------------------------------------------------
+    # =================================================
 
-    st.subheader("01 · Dataset Upload")
+    st.subheader("01 · Upload Dataset")
+
+    st.write(
+        "Choose a CSV or Excel file to begin your machine learning workflow."
+    )
 
     uploaded_file = st.file_uploader(
-        "Upload your dataset",
+        "Choose your dataset",
         type=["csv", "xlsx", "xls"],
         help="Supported formats: CSV, XLSX and XLS."
     )
@@ -636,15 +953,15 @@ elif page == "Machine Learning":
     if uploaded_file is None:
 
         st.info(
-            "Upload a CSV or Excel dataset to start your ML workflow."
+            "No dataset uploaded yet. Upload a CSV or Excel file to get started."
         )
 
         st.markdown("""
         <div class="glass-card">
-            <div class="metric-label">SUPPORTED DATA FORMATS</div>
+            <div class="metric-label">SUPPORTED FILE FORMATS</div>
             <div class="metric-value">CSV · XLSX · XLS</div>
             <div class="metric-note">
-                Automatic analysis, cleaning, preprocessing and model training
+                Your dataset will be analyzed, cleaned, prepared and used for model training.
             </div>
         </div>
         """, unsafe_allow_html=True)
@@ -655,7 +972,10 @@ elif page == "Machine Learning":
 
             signature = get_file_signature(uploaded_file)
 
-            # Excel sheet selection
+            # -----------------------------------------
+            # EXCEL SHEET SELECTION
+            # -----------------------------------------
+
             sheet_name = None
 
             if uploaded_file.name.lower().endswith((".xlsx", ".xls")):
@@ -663,32 +983,32 @@ elif page == "Machine Learning":
                 sheet_names = get_excel_sheets(uploaded_file)
 
                 if not sheet_names:
-                    st.error("No sheets found in this Excel file.")
+                    st.error("No worksheets were found in this Excel file.")
                     st.stop()
 
-                sheet_name = st.selectbox(
-                    "Select Excel Sheet",
+                st.selectbox(
+                    "Choose worksheet",
                     sheet_names,
                     key="ml_excel_sheet"
                 )
 
-            # Detect file or sheet changes
-            dataset_key = (
-                signature,
-                sheet_name
-            )
+                sheet_name = st.session_state.ml_excel_sheet
+
+            dataset_key = (signature, sheet_name)
+
+            # -----------------------------------------
+            # RESET WHEN DATASET CHANGES
+            # -----------------------------------------
 
             if dataset_key != st.session_state.ml_dataset_signature:
 
                 st.session_state.ml_dataset_signature = dataset_key
-
                 st.session_state.ml_original_df = None
 
                 reset_dataset_results()
 
                 st.session_state.ml_dataset_count += 1
 
-            # Load selected dataset
             if st.session_state.ml_original_df is None:
 
                 st.session_state.ml_original_df = load_dataset(
@@ -699,24 +1019,28 @@ elif page == "Machine Learning":
             original_df = st.session_state.ml_original_df
 
             if original_df.empty:
-                st.error("The uploaded dataset is empty.")
+                st.error("The uploaded dataset has no rows.")
                 st.stop()
 
             if len(original_df.columns) < 1:
-                st.error("No columns found in this dataset.")
+                st.error("No columns were found in this dataset.")
                 st.stop()
 
-            # -------------------------------------------------
+            # =================================================
             # 02 DATASET PREVIEW
-            # -------------------------------------------------
+            # =================================================
 
             st.divider()
             st.subheader("02 · Dataset Preview")
 
             st.caption(
                 f"File: {uploaded_file.name} | "
-                f"Shape: {original_df.shape[0]} rows × "
+                f"{original_df.shape[0]} rows × "
                 f"{original_df.shape[1]} columns"
+            )
+
+            st.write(
+                "Here is a preview of the first 100 rows of your uploaded data."
             )
 
             st.dataframe(
@@ -724,67 +1048,62 @@ elif page == "Machine Learning":
                 use_container_width=True
             )
 
-            with st.expander("View complete dataset"):
+            with st.expander("View all dataset rows"):
                 st.dataframe(
                     original_df,
                     use_container_width=True
                 )
 
-            # -------------------------------------------------
+            # =================================================
             # 03 DATASET ANALYSIS
-            # -------------------------------------------------
+            # =================================================
 
             st.divider()
             st.subheader("03 · Dataset Analysis")
 
+            st.write(
+                "Review the dataset size, missing values, duplicate rows and column details."
+            )
+
             analysis = analyze_dataset(original_df)
 
+            total_cells = original_df.shape[0] * original_df.shape[1]
+
             missing_percentage = (
-                analysis["missing_values"]
-                / (original_df.shape[0] * original_df.shape[1])
-                * 100
-                if original_df.size > 0
+                analysis["missing_values"] / total_cells * 100
+                if total_cells > 0
                 else 0
             )
 
             c1, c2, c3, c4 = st.columns(4)
 
             with c1:
-                st.metric("Rows", analysis["rows"])
+                st.metric("Total Rows", analysis["rows"])
 
             with c2:
-                st.metric("Columns", analysis["columns"])
+                st.metric("Total Columns", analysis["columns"])
 
             with c3:
-                st.metric(
-                    "Missing Values",
-                    analysis["missing_values"]
-                )
+                st.metric("Missing Values", analysis["missing_values"])
 
             with c4:
-                st.metric(
-                    "Duplicate Rows",
-                    analysis["duplicates"]
-                )
+                st.metric("Duplicate Rows", analysis["duplicates"])
 
             c5, c6 = st.columns(2)
 
             with c5:
-                st.metric(
-                    "Missing Data",
-                    f"{missing_percentage:.2f}%"
-                )
+                st.metric("Missing Data", f"{missing_percentage:.2f}%")
 
             with c6:
                 st.metric(
-                    "Memory Usage",
-                    f"{analysis['memory_usage']} KB"
+                    "Memory Used",
+                    f"{analysis['memory_usage']:.2f} MB"
                 )
 
-            st.markdown("**Column Information**")
+            st.markdown("**Column Details**")
 
             column_info = pd.DataFrame({
-                "Column": original_df.columns,
+                "Column Name": original_df.columns,
                 "Data Type": original_df.dtypes.astype(str).values,
                 "Missing Values": original_df.isnull().sum().values,
                 "Unique Values": original_df.nunique().values
@@ -795,16 +1114,15 @@ elif page == "Machine Learning":
                 use_container_width=True
             )
 
-            # -------------------------------------------------
+            # =================================================
             # 04 DATA CLEANING
-            # -------------------------------------------------
+            # =================================================
 
             st.divider()
             st.subheader("04 · Data Cleaning")
 
             st.write(
-                "Remove duplicate rows, completely empty rows "
-                "and completely empty columns."
+                "Remove duplicate rows and completely empty rows or columns."
             )
 
             if st.button(
@@ -812,7 +1130,9 @@ elif page == "Machine Learning":
                 key="clean_dataset_button"
             ):
 
-                cleaned_df, report = clean_dataset(original_df)
+                with st.spinner("Cleaning your dataset..."):
+
+                    cleaned_df, report = clean_dataset(original_df)
 
                 st.session_state.ml_cleaned_df = cleaned_df
                 st.session_state.ml_clean_report = report
@@ -824,45 +1144,35 @@ elif page == "Machine Learning":
                 st.session_state.ml_preprocessing_info = None
                 st.session_state.ml_preprocessing_signature = None
 
-                st.success("Dataset cleaning completed!")
+                st.success("Dataset cleaning completed successfully.")
 
             if st.session_state.ml_cleaned_df is not None:
 
                 cleaned_df = st.session_state.ml_cleaned_df
                 report = st.session_state.ml_clean_report
 
-                st.markdown("**Cleaning Report**")
+                st.markdown("**Cleaning Results**")
 
                 r1, r2, r3, r4 = st.columns(4)
 
                 with r1:
-                    st.metric(
-                        "Original Rows",
-                        report["original_rows"]
-                    )
+                    st.metric("Rows Before Cleaning", report["original_rows"])
 
                 with r2:
-                    st.metric(
-                        "Final Rows",
-                        report["final_rows"]
-                    )
+                    st.metric("Rows After Cleaning", report["final_rows"])
 
                 with r3:
-                    st.metric(
-                        "Duplicates Removed",
-                        report["duplicates_removed"]
-                    )
+                    st.metric("Duplicates Removed", report["duplicates_removed"])
 
                 with r4:
-                    st.metric(
-                        "Empty Rows Removed",
-                        report["empty_rows_removed"]
-                    )
+                    st.metric("Empty Rows Removed", report["empty_rows_removed"])
 
                 st.write(
-                    "Empty columns removed:",
+                    "Completely empty columns removed:",
                     report["empty_columns_removed"]
                 )
+
+                st.markdown("**Cleaned Dataset Preview**")
 
                 st.dataframe(
                     cleaned_df.head(100),
@@ -871,7 +1181,8 @@ elif page == "Machine Learning":
 
                 dataframe_download(
                     cleaned_df,
-                    "cleaned_dataset.csv"
+                    "cleaned_dataset.csv",
+                    "download_cleaned_dataset"
                 )
 
                 active_df = cleaned_df
@@ -881,26 +1192,28 @@ elif page == "Machine Learning":
                 active_df = original_df
 
                 st.info(
-                    "Click Clean Dataset to create a cleaned copy. "
-                    "You can also continue using the original dataset."
+                    "The original dataset is currently in use. "
+                    "Click Clean Dataset to create and use a cleaned copy."
                 )
 
-            # -------------------------------------------------
-            # 05 PREPROCESSING
-            # -------------------------------------------------
+            # =================================================
+            # 05 DATA PREPROCESSING
+            # =================================================
 
             st.divider()
             st.subheader("05 · Data Preprocessing")
 
             st.write(
-                "Convert categorical features into numerical values "
-                "and scale numerical features."
+                "Prepare your data for machine learning by encoding "
+                "categorical columns and scaling numerical columns."
             )
 
             st.info(
-                "Preprocessing output is separate from your cleaned dataset. "
-                "Your original readable data will remain unchanged."
+                "This creates a separate ML-ready dataset. "
+                "Your original and cleaned datasets remain unchanged."
             )
+
+            preprocessing_signature = None
 
             if len(active_df.columns) < 2:
 
@@ -911,19 +1224,19 @@ elif page == "Machine Learning":
             else:
 
                 preprocessing_target = st.selectbox(
-                    "Select Target Column",
+                    "Choose the target column",
                     active_df.columns.tolist(),
                     key="preprocessing_target"
                 )
 
                 preprocessing_task = st.selectbox(
-                    "Target Type",
+                    "Choose the target type",
                     ["Auto", "Classification", "Regression"],
                     key="preprocessing_task"
                 )
 
                 encoding_method = st.selectbox(
-                    "Categorical Encoding",
+                    "Choose categorical encoding",
                     [
                         "One-Hot Encoding",
                         "Ordinal Encoding"
@@ -932,7 +1245,7 @@ elif page == "Machine Learning":
                 )
 
                 scaling_method = st.selectbox(
-                    "Numerical Scaling",
+                    "Choose numerical scaling",
                     [
                         "StandardScaler",
                         "MinMaxScaler",
@@ -941,17 +1254,18 @@ elif page == "Machine Learning":
                     key="preprocessing_scaling"
                 )
 
-                detected_preprocessing_task = (
-                    detect_task(
+                if active_df[preprocessing_target].notna().any():
+
+                    detected_task = detect_task(
                         active_df[preprocessing_target].dropna()
                     )
-                    if active_df[preprocessing_target].notna().any()
-                    else "Unknown"
-                )
+
+                else:
+
+                    detected_task = "Unknown"
 
                 st.caption(
-                    f"Automatic target suggestion: "
-                    f"{detected_preprocessing_task}"
+                    f"Automatically detected target type: {detected_task}"
                 )
 
                 preprocessing_signature = (
@@ -973,7 +1287,7 @@ elif page == "Machine Learning":
                     try:
 
                         with st.spinner(
-                            "Encoding and scaling dataset..."
+                            "Preparing your dataset..."
                         ):
 
                             processed_df, preprocessing_info = (
@@ -982,7 +1296,7 @@ elif page == "Machine Learning":
                                     target_column=preprocessing_target,
                                     task=preprocessing_task,
                                     encoding=encoding_method,
-                                    scaling=scaling_method
+                                    scaling=normalize_scaling(scaling_method)
                                 )
                             )
 
@@ -997,7 +1311,7 @@ elif page == "Machine Learning":
                         )
 
                         st.success(
-                            "Dataset preprocessing completed successfully!"
+                            "Dataset preprocessing completed successfully."
                         )
 
                     except Exception as error:
@@ -1006,7 +1320,6 @@ elif page == "Machine Learning":
                             f"Preprocessing failed: {error}"
                         )
 
-                # Show only matching preprocessing results
                 if (
                     st.session_state.ml_preprocessed_df is not None
                     and st.session_state.ml_preprocessing_signature
@@ -1016,49 +1329,45 @@ elif page == "Machine Learning":
                     processed_df = st.session_state.ml_preprocessed_df
                     info = st.session_state.ml_preprocessing_info
 
-                    st.markdown("**Preprocessing Summary**")
+                    original_feature_count = len(
+                        info.get("original_features", [])
+                    )
+
+                    processed_feature_count = len(
+                        info.get("processed_features", [])
+                    )
+
+                    st.markdown("**Preprocessing Results**")
 
                     p1, p2, p3, p4 = st.columns(4)
 
                     with p1:
-                        st.metric(
-                            "Original Features",
-                            info["original_feature_count"]
-                        )
+                        st.metric("Original Features", original_feature_count)
 
                     with p2:
-                        st.metric(
-                            "Processed Features",
-                            info["processed_feature_count"]
-                        )
+                        st.metric("Prepared Features", processed_feature_count)
 
                     with p3:
-                        st.metric(
-                            "Encoding",
-                            info["encoding"]
-                        )
+                        st.metric("Encoding Method", info.get("encoding", encoding_method))
 
                     with p4:
-                        st.metric(
-                            "Scaling",
-                            info["scaling"]
-                        )
+                        st.metric("Scaling Method", scaling_method)
 
-                    st.markdown("**Preprocessed Dataset Preview**")
+                    st.markdown("**ML-Ready Dataset Preview**")
 
                     st.dataframe(
                         processed_df.head(100),
                         use_container_width=True
                     )
 
-                    if info["target_mapping"] is not None:
+                    target_mapping = info.get("target_mapping")
 
-                        st.markdown("**Target Encoding Mapping**")
+                    if target_mapping is not None:
+
+                        st.markdown("**Target Label Mapping**")
 
                         mapping_df = pd.DataFrame(
-                            list(
-                                info["target_mapping"].items()
-                            ),
+                            list(target_mapping.items()),
                             columns=[
                                 "Original Label",
                                 "Encoded Value"
@@ -1071,44 +1380,48 @@ elif page == "Machine Learning":
                             hide_index=True
                         )
 
-                    st.markdown("**Feature Preprocessing Details**")
+                    st.markdown("**Feature Preparation Details**")
 
                     st.write(
                         "Numerical columns:",
-                        info["numeric_columns"]
+                        info.get("numeric_columns", [])
                     )
 
                     st.write(
                         "Categorical columns:",
-                        info["categorical_columns"]
+                        info.get("categorical_columns", [])
                     )
 
                     st.caption(
-                        f"Target column: {info['target_column']} | "
-                        f"Task: {info['task']} | "
-                        f"Rows with missing target removed: "
-                        f"{info['removed_missing_target_rows']}"
+                        f"Target: {info.get('target_column', preprocessing_target)} | "
+                        f"Task: {info.get('task', preprocessing_task)} | "
+                        f"Rows removed due to missing target: "
+                        f"{info.get('removed_missing_target_rows', 0)}"
                     )
 
                     dataframe_download(
                         processed_df,
-                        "preprocessed_dataset.csv"
+                        "preprocessed_dataset.csv",
+                        "download_preprocessed_dataset"
                     )
 
                 elif st.session_state.ml_preprocessed_df is not None:
 
                     st.warning(
-                        "Preprocessing settings have changed. "
-                        "Click Preprocess Dataset again to generate "
-                        "an updated dataset."
+                        "Your preprocessing settings have changed. "
+                        "Click Preprocess Dataset again to create an updated result."
                     )
 
-            # -------------------------------------------------
-            # 06 EDA
-            # -------------------------------------------------
+            # =================================================
+            # 06 EXPLORATORY DATA ANALYSIS
+            # =================================================
 
             st.divider()
             st.subheader("06 · Exploratory Data Analysis")
+
+            st.write(
+                "Explore data distributions and relationships between numerical features."
+            )
 
             numeric_columns = active_df.select_dtypes(
                 include=np.number
@@ -1120,10 +1433,10 @@ elif page == "Machine Learning":
 
             if numeric_columns:
 
-                st.markdown("**Numerical Distribution**")
+                st.markdown("**Numerical Data Distribution**")
 
                 selected_numeric = st.selectbox(
-                    "Select numerical column",
+                    "Choose a numerical column",
                     numeric_columns,
                     key="eda_numeric_column"
                 )
@@ -1148,7 +1461,7 @@ elif page == "Machine Learning":
 
                 if len(numeric_columns) >= 2:
 
-                    st.markdown("**Correlation Heatmap**")
+                    st.markdown("**Feature Correlation Heatmap**")
 
                     corr = active_df[numeric_columns].corr()
 
@@ -1157,7 +1470,7 @@ elif page == "Machine Learning":
                         text_auto=True,
                         aspect="auto",
                         color_continuous_scale="Purples",
-                        title="Feature Correlation"
+                        title="Correlation Between Numerical Features"
                     )
 
                     fig_corr.update_layout(
@@ -1172,10 +1485,10 @@ elif page == "Machine Learning":
 
             if categorical_columns:
 
-                st.markdown("**Categorical Distribution**")
+                st.markdown("**Categorical Data Distribution**")
 
                 selected_category = st.selectbox(
-                    "Select categorical column",
+                    "Choose a categorical column",
                     categorical_columns,
                     key="eda_category_column"
                 )
@@ -1201,25 +1514,32 @@ elif page == "Machine Learning":
                     template="plotly_dark"
                 )
 
+                fig_cat.update_layout(
+                    paper_bgcolor="rgba(0,0,0,0)",
+                    plot_bgcolor="rgba(0,0,0,0)"
+                )
+
                 st.plotly_chart(
                     fig_cat,
                     use_container_width=True
                 )
 
             if not numeric_columns and not categorical_columns:
-                st.warning("No usable columns found for EDA.")
+                st.warning("No usable columns were found for EDA.")
 
-            # -------------------------------------------------
-            # 07 MODEL TRAINING
-            # -------------------------------------------------
+            # =================================================
+            # 07 AUTOML MODEL TRAINING
+            # =================================================
 
             st.divider()
             st.subheader("07 · AutoML Model Training")
 
-            st.caption(
-                "Select your target column and ML task. "
-                "AutoML will compare multiple algorithms."
+            st.write(
+                "Choose the target column and task. AutoML will train "
+                "and compare multiple algorithms to select the best model."
             )
+
+            current_training_signature = None
 
             if len(active_df.columns) < 2:
 
@@ -1230,7 +1550,7 @@ elif page == "Machine Learning":
             else:
 
                 target_column = st.selectbox(
-                    "Select Target Column",
+                    "Choose the target column",
                     active_df.columns.tolist(),
                     key="ml_target_column"
                 )
@@ -1240,7 +1560,7 @@ elif page == "Machine Learning":
                 )
 
                 selected_task = st.selectbox(
-                    "Select ML Task",
+                    "Choose the machine learning task",
                     [
                         "Auto",
                         "Regression",
@@ -1250,15 +1570,37 @@ elif page == "Machine Learning":
                 )
 
                 st.caption(
-                    f"Automatic task suggestion: {suggested_task}"
+                    f"Automatically detected task: {suggested_task}"
                 )
 
                 test_size = st.slider(
-                    "Test Data Percentage",
+                    "Test data percentage",
                     min_value=10,
                     max_value=40,
                     value=20,
-                    step=5
+                    step=5,
+                    key="ml_test_size"
+                )
+
+                st.markdown("**Model Training Preparation**")
+
+                training_encoding = st.selectbox(
+                    "Categorical encoding for training",
+                    [
+                        "One-Hot Encoding",
+                        "Ordinal Encoding"
+                    ],
+                    key="training_encoding"
+                )
+
+                training_scaling = st.selectbox(
+                    "Numerical scaling for training",
+                    [
+                        "StandardScaler",
+                        "MinMaxScaler",
+                        "No Scaling"
+                    ],
+                    key="training_scaling"
                 )
 
                 current_training_signature = (
@@ -1267,26 +1609,33 @@ elif page == "Machine Learning":
                     target_column,
                     selected_task,
                     test_size,
-                    bool(st.session_state.ml_cleaned_df is not None)
+                    bool(st.session_state.ml_cleaned_df is not None),
+                    training_encoding,
+                    training_scaling
                 )
 
                 if st.button(
-                    "🚀 Start AutoML Training",
+                    "🚀 Train and Compare Models",
                     key="start_training",
                     use_container_width=True
                 ):
 
+                    st.session_state.ml_training_result = None
+                    st.session_state.ml_training_signature = None
+
                     try:
 
                         with st.spinner(
-                            "Training and comparing ML models..."
+                            "Training and comparing machine learning models..."
                         ):
 
                             result = train_models(
                                 active_df,
                                 target_column,
                                 selected_task,
-                                test_size=test_size / 100
+                                test_size=test_size / 100,
+                                encoding=training_encoding,
+                                scaling=normalize_scaling(training_scaling)
                             )
 
                         st.session_state.ml_training_result = result
@@ -1297,22 +1646,28 @@ elif page == "Machine Learning":
 
                         st.session_state.ml_trained_count += 1
 
-                        st.success("AutoML training completed!")
+                        st.success(
+                            "Model training completed successfully."
+                        )
 
                     except Exception as error:
 
+                        st.session_state.ml_training_result = None
+                        st.session_state.ml_training_signature = None
+
                         st.error(
-                            f"Training failed: {error}"
+                            f"Model training failed: {error}"
                         )
 
-            # -------------------------------------------------
-            # 08 MODEL RESULTS
-            # -------------------------------------------------
+            # =================================================
+            # 08 MODEL PERFORMANCE
+            # =================================================
 
             result = st.session_state.ml_training_result
 
             if (
                 result is not None
+                and current_training_signature is not None
                 and st.session_state.ml_training_signature
                 == current_training_signature
             ):
@@ -1320,22 +1675,23 @@ elif page == "Machine Learning":
                 st.divider()
                 st.subheader("08 · Model Performance")
 
-                st.markdown(
-                    f"""
-                    <div class="glass-card">
-                        <div class="metric-label">BEST MODEL SELECTED</div>
-                        <div class="metric-value">
-                            {result['best_model_name']}
-                        </div>
-                        <div class="metric-note">
-                            Task: {result['task']}
-                        </div>
+                st.markdown(f"""
+                <div class="glass-card">
+                    <div class="metric-label">BEST MODEL SELECTED</div>
+                    <div class="metric-value">
+                        {result['best_model_name']}
                     </div>
-                    """,
-                    unsafe_allow_html=True
-                )
+                    <div class="metric-note">
+                        Task: {result['task']}
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
 
-                st.write("**Model Comparison**")
+                st.markdown("**Algorithm Comparison**")
+
+                st.write(
+                    "Compare the performance of the trained algorithms below."
+                )
 
                 st.dataframe(
                     result["comparison"],
@@ -1357,26 +1713,26 @@ elif page == "Machine Learning":
 
                     with m2:
                         st.metric(
-                            "MAE",
+                            "Mean Absolute Error",
                             f"{metrics['mae']:.4f}"
                         )
 
                     with m3:
                         st.metric(
-                            "RMSE",
+                            "Root Mean Squared Error",
                             f"{metrics['rmse']:.4f}"
                         )
 
                     prediction_df = pd.DataFrame({
-                        "Actual": result["y_test"],
-                        "Predicted": result["y_pred"]
+                        "Actual Value": result["y_test"],
+                        "Predicted Value": result["y_pred"]
                     })
 
                     fig_prediction = px.scatter(
                         prediction_df,
-                        x="Actual",
-                        y="Predicted",
-                        title="Actual vs Predicted",
+                        x="Actual Value",
+                        y="Predicted Value",
+                        title="Actual Values vs Predicted Values",
                         template="plotly_dark"
                     )
 
@@ -1390,7 +1746,7 @@ elif page == "Machine Learning":
                         use_container_width=True
                     )
 
-                    st.markdown("**Prediction Comparison**")
+                    st.markdown("**Prediction Evaluation Results**")
 
                     st.dataframe(
                         prediction_df,
@@ -1453,9 +1809,14 @@ elif page == "Machine Learning":
                         color_continuous_scale="Purples",
                         title="Confusion Matrix",
                         labels={
-                            "x": "Predicted",
-                            "y": "Actual"
+                            "x": "Predicted Label",
+                            "y": "Actual Label"
                         }
+                    )
+
+                    fig_cm.update_layout(
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        plot_bgcolor="rgba(0,0,0,0)"
                     )
 
                     st.plotly_chart(
@@ -1463,154 +1824,124 @@ elif page == "Machine Learning":
                         use_container_width=True
                     )
 
-                # -------------------------------------------------
-                # 09 MODEL EXPORT
-                # -------------------------------------------------
+                # =================================================
+                # 09 EXPORT CENTER
+                # =================================================
 
                 st.divider()
-                st.subheader("09 · Export Trained Model")
-
-                model_bytes = export_model(result)
-
-                st.download_button(
-                    "⬇ Download Trained Model (.joblib)",
-                    data=model_bytes.getvalue(),
-                    file_name="universal_ai_studio_model.joblib",
-                    mime="application/octet-stream",
-                    use_container_width=True
-                )
-
-                st.caption(
-                    "The exported package includes the preprocessing "
-                    "pipeline, trained model, feature names and task details."
-                )
-
-                # -------------------------------------------------
-                # 10 NEW DATA PREDICTION
-                # -------------------------------------------------
-
-                st.divider()
-                st.subheader("10 · Predict Using Trained Model")
+                st.subheader("09 · Export Center")
 
                 st.write(
-                    "Upload a new dataset containing the same input "
-                    "features used during training."
+                    "Download your best trained model, its prediction script, "
+                    "model details or the complete project package."
                 )
 
-                prediction_file = st.file_uploader(
-                    "Upload new prediction data",
-                    type=["csv", "xlsx", "xls"],
-                    key="prediction_upload"
-                )
+                try:
 
-                if prediction_file is not None:
+                    model_buffer = export_model(result)
 
-                    try:
+                    prediction_code = get_prediction_code()
 
-                        prediction_sheet = None
+                    model_info = get_model_info(result)
 
-                        if prediction_file.name.lower().endswith(
-                            (".xlsx", ".xls")
-                        ):
+                    model_info_json = safe_json(model_info)
 
-                            prediction_sheets = get_excel_sheets(
-                                prediction_file
-                            )
+                    valid_preprocessed_df = None
 
-                            prediction_sheet = st.selectbox(
-                                "Select prediction Excel sheet",
-                                prediction_sheets,
-                                key="prediction_sheet"
-                            )
+                    if (
+                        st.session_state.ml_preprocessed_df is not None
+                        and st.session_state.ml_preprocessing_signature
+                        == preprocessing_signature
+                    ):
 
-                        new_data = load_dataset(
-                            prediction_file,
-                            sheet_name=prediction_sheet
+                        valid_preprocessed_df = (
+                            st.session_state.ml_preprocessed_df
                         )
 
-                        st.write("**Uploaded Prediction Data**")
+                    valid_cleaned_df = st.session_state.ml_cleaned_df
 
-                        st.dataframe(
-                            new_data.head(100),
+                    zip_buffer = create_project_zip(
+                        cleaned_df=valid_cleaned_df,
+                        preprocessed_df=valid_preprocessed_df,
+                        model_buffer=model_buffer,
+                        model_info=model_info,
+                        prediction_code=prediction_code
+                    )
+
+                    st.markdown("**Download Individual Files**")
+
+                    export_col1, export_col2 = st.columns(2)
+
+                    with export_col1:
+
+                        st.download_button(
+                            "⬇ Download Trained Model",
+                            data=model_buffer.getvalue(),
+                            file_name="trained_model.joblib",
+                            mime="application/octet-stream",
+                            key="download_trained_model",
                             use_container_width=True
                         )
 
-                        feature_columns = result["feature_columns"]
-
-                        missing_features = [
-                            col for col in feature_columns
-                            if col not in new_data.columns
-                        ]
-
-                        if missing_features:
-
-                            st.error(
-                                "Missing required feature columns: "
-                                + ", ".join(missing_features)
-                            )
-
-                        else:
-
-                            if st.button(
-                                "🔮 Generate Predictions",
-                                key="generate_predictions",
-                                use_container_width=True
-                            ):
-
-                                prediction_input = new_data[
-                                    feature_columns
-                                ].copy()
-
-                                predictions = result[
-                                    "best_model"
-                                ].predict(prediction_input)
-
-                                output_df = new_data.copy()
-
-                                if result["task"] == "Classification":
-
-                                    encoder = result["label_encoder"]
-
-                                    if encoder is not None:
-                                        predictions = (
-                                            encoder.inverse_transform(
-                                                predictions.astype(int)
-                                            )
-                                        )
-
-                                output_df["Prediction"] = predictions
-
-                                st.success(
-                                    "Predictions generated successfully!"
-                                )
-
-                                st.dataframe(
-                                    output_df,
-                                    use_container_width=True
-                                )
-
-                                dataframe_download(
-                                    output_df,
-                                    "prediction_results.csv"
-                                )
-
-                    except Exception as error:
-
-                        st.error(
-                            f"Prediction error: {error}"
+                        st.download_button(
+                            "⬇ Download Prediction Script",
+                            data=prediction_code,
+                            file_name="prediction.py",
+                            mime="text/x-python",
+                            key="download_prediction_code",
+                            use_container_width=True
                         )
+
+                    with export_col2:
+
+                        st.download_button(
+                            "⬇ Download Model Details",
+                            data=model_info_json,
+                            file_name="model_info.json",
+                            mime="application/json",
+                            key="download_model_info",
+                            use_container_width=True
+                        )
+
+                        st.download_button(
+                            "⬇ Download Complete ML Project",
+                            data=zip_buffer.getvalue(),
+                            file_name="Generated_ML_Project.zip",
+                            mime="application/zip",
+                            key="download_complete_project",
+                            use_container_width=True
+                        )
+
+                    st.success(
+                        "Your trained model and project package are ready to download."
+                    )
+
+                    with st.expander("View Model Details"):
+                        st.json(model_info)
+
+                    st.caption(
+                        "The complete ZIP package contains the trained model, "
+                        "prediction script, model details, README and requirements. "
+                        "Cleaned and preprocessed datasets are included when available."
+                    )
+
+                except Exception as error:
+
+                    st.error(
+                        f"Model export failed: {error}"
+                    )
 
             elif result is not None:
 
                 st.warning(
-                    "Training settings or dataset have changed. "
-                    "Run AutoML training again to refresh model results."
+                    "Your dataset or training settings have changed. "
+                    "Train the models again to refresh the results."
                 )
 
         except Exception as error:
 
             st.error(
-                f"Dataset processing error: {error}"
+                f"Dataset processing failed: {error}"
             )
 
 
@@ -1627,7 +1958,7 @@ elif page == "Computer Vision":
     )
 
     st.info(
-        "Computer Vision Engine integration is the next development stage."
+        "The Computer Vision Engine will be added in the next development stage."
     )
 
 
@@ -1644,7 +1975,7 @@ elif page == "Deep Learning":
     )
 
     st.info(
-        "Deep Learning Engine integration is the next development stage."
+        "The Deep Learning Engine will be added in the next development stage."
     )
 
 
