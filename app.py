@@ -7,6 +7,7 @@ import pandas as pd
 import numpy as np
 import hashlib
 import json
+import uuid
 
 from sklearn.metrics import confusion_matrix
 
@@ -23,6 +24,8 @@ from ml_engine.automl import (
 
 from ml_engine.prediction_generator import generate_prediction_code
 from ml_engine.package_exporter import create_project_zip
+
+from cv_engine.batch_pipeline import CVBatchPipeline
 
 
 # =====================================================
@@ -88,6 +91,8 @@ st.markdown("""
 .stApp h5,
 .stApp h6 {
     font-family: 'Inter', sans-serif;
+    overflow-wrap: anywhere;
+    word-break: normal;
 }
 
 .stApp h1,
@@ -132,6 +137,24 @@ st.markdown("""
     opacity: 1 !important;
 }
 
+/* Prevent text and columns from overflowing */
+
+.stApp [data-testid="column"],
+.stApp [data-testid="stHorizontalBlock"],
+.stApp [data-testid="stVerticalBlock"] {
+    min-width: 0 !important;
+}
+
+.stApp [data-testid="stMarkdownContainer"] {
+    overflow-wrap: anywhere;
+}
+
+.stApp button,
+.stApp [role="button"] {
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+}
+
 /* =====================================================
    ALERTS
 ===================================================== */
@@ -168,19 +191,54 @@ st.markdown("""
 .stApp input,
 .stApp textarea {
     color: #182033 !important;
+    -webkit-text-fill-color: #182033 !important;
     background-color: #FFFFFF !important;
     border-radius: 8px !important;
 }
 
-/* Selectbox */
+/* Selectbox selected value */
 
-.stApp [data-baseweb="select"] > div {
+.stApp [data-baseweb="select"] {
     color: #182033 !important;
 }
 
+.stApp [data-baseweb="select"] > div {
+    color: #182033 !important;
+    background-color: #FFFFFF !important;
+}
+
+.stApp [data-baseweb="select"] * {
+    color: #182033 !important;
+    -webkit-text-fill-color: #182033 !important;
+}
+
+/* Dropdown options */
+
+[data-baseweb="popover"],
+[data-baseweb="popover"] *,
+[data-baseweb="menu"],
+[data-baseweb="menu"] * {
+    color: #182033 !important;
+}
+
+[data-baseweb="popover"] ul,
+[data-baseweb="menu"] ul {
+    background-color: #FFFFFF !important;
+}
+
 [data-baseweb="popover"] li,
-[data-baseweb="menu"] li,
-[data-baseweb="menu"] div {
+[data-baseweb="menu"] li {
+    background-color: #FFFFFF !important;
+}
+
+[data-baseweb="popover"] li:hover,
+[data-baseweb="menu"] li:hover {
+    background-color: #E9E5FF !important;
+}
+
+/* Number input */
+
+.stApp [data-testid="stNumberInput"] button {
     color: #182033 !important;
 }
 
@@ -192,8 +250,6 @@ st.markdown("""
     width: 100%;
     color: #FFFFFF !important;
 }
-
-/* Dropzone */
 
 .stApp [data-testid="stFileUploaderDropzone"] {
     background: linear-gradient(
@@ -217,8 +273,6 @@ st.markdown("""
     box-shadow: 0 8px 25px rgba(100, 90, 220, .16);
 }
 
-/* Uploader text */
-
 .stApp [data-testid="stFileUploaderDropzone"] p,
 .stApp [data-testid="stFileUploaderDropzone"] span,
 .stApp [data-testid="stFileUploaderDropzone"] small,
@@ -227,8 +281,7 @@ st.markdown("""
     opacity: 1 !important;
 }
 
-/* Fix Material upload icon.
-   Prevents icon names such as "upload" from appearing as text. */
+/* Material upload icon */
 
 .stApp [data-testid="stFileUploader"] .material-symbols-rounded,
 .stApp [data-testid="stFileUploader"] [data-testid="stIconMaterial"] {
@@ -245,8 +298,6 @@ st.markdown("""
     -webkit-font-feature-settings: 'liga';
     -webkit-font-smoothing: antialiased;
 }
-
-/* Browse files button */
 
 .stApp [data-testid="stFileUploaderDropzone"] button {
     background: linear-gradient(
@@ -275,8 +326,6 @@ st.markdown("""
     border-color: #B9AAFF !important;
 }
 
-/* Uploaded file details */
-
 .stApp [data-testid="stFileUploader"] section,
 .stApp [data-testid="stFileUploader"] section span,
 .stApp [data-testid="stFileUploader"] section small {
@@ -288,8 +337,6 @@ st.markdown("""
     color: #FFFFFF !important;
     font-weight: 600 !important;
 }
-
-/* Hide unwanted empty uploader input elements */
 
 .stApp [data-testid="stFileUploader"] input[type="file"] {
     color: transparent !important;
@@ -321,6 +368,7 @@ st.markdown("""
     color: #FFFFFF !important;
     font-weight: 700;
     transition: .2s;
+    min-height: 42px;
 }
 
 .stButton > button:hover {
@@ -520,8 +568,49 @@ st.markdown("""
     letter-spacing: 1px;
 }
 
+/* =====================================================
+   COMPUTER VISION
+===================================================== */
+
+.cv-panel {
+    background: linear-gradient(145deg,#1B243C,#101729);
+    border: 1px solid rgba(145,160,205,.18);
+    border-radius: 16px;
+    padding: 20px;
+    margin: 12px 0;
+}
+
+.cv-panel-title {
+    color: #BDAAFF;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    margin-bottom: 8px;
+}
+
+.cv-muted {
+    color: #C5CEE0;
+    font-size: 12px;
+    line-height: 1.7;
+}
+
 hr {
     border-color: rgba(145,160,205,.20);
+}
+
+@media (max-width: 768px) {
+    .block-container {
+        padding-left: 1rem;
+        padding-right: 1rem;
+    }
+
+    .hero {
+        padding: 22px;
+    }
+
+    .glass-card {
+        min-height: auto;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -689,7 +778,15 @@ defaults = {
     "ml_trained_count": 0,
     "ml_preprocessed_df": None,
     "ml_preprocessing_info": None,
-    "ml_preprocessing_signature": None
+    "ml_preprocessing_signature": None,
+
+    # Computer Vision
+    "cv_pipeline": None,
+    "cv_model_loaded": False,
+    "cv_model_name": None,
+    "cv_model_task": "object_detection",
+    "cv_model_path": None,
+    "cv_batch_result": None
 }
 
 for key, value in defaults.items():
@@ -767,6 +864,231 @@ def get_prediction_code():
 
 def safe_json(data):
     return json.dumps(data, indent=4, default=str)
+
+
+def get_cv_pipeline():
+    """Create the CV pipeline once per Streamlit session."""
+
+    if st.session_state.cv_pipeline is None:
+        st.session_state.cv_pipeline = CVBatchPipeline(
+            work_dir="outputs/cv_pipeline",
+            device="cpu",
+            image_size=(640, 640),
+            batch_size=16
+        )
+
+    return st.session_state.cv_pipeline
+
+
+def save_uploaded_model(uploaded_model):
+    """Save uploaded YOLO weights to a persistent project folder."""
+
+    model_dir = Path("outputs/cv_uploaded_models")
+    model_dir.mkdir(parents=True, exist_ok=True)
+
+    safe_filename = Path(uploaded_model.name).name
+    model_path = model_dir / safe_filename
+
+    model_path.write_bytes(uploaded_model.getvalue())
+
+    return str(model_path.resolve())
+
+
+def save_uploaded_images(uploaded_images):
+    """Save uploaded images into a unique folder."""
+
+    upload_dir = (
+        Path("outputs/cv_streamlit_uploads")
+        / uuid.uuid4().hex
+    )
+
+    upload_dir.mkdir(parents=True, exist_ok=True)
+
+    image_paths = []
+
+    for uploaded_image in uploaded_images:
+
+        filename = Path(uploaded_image.name).name
+        destination = upload_dir / filename
+
+        destination.write_bytes(uploaded_image.getvalue())
+
+        image_paths.append(str(destination.resolve()))
+
+    return image_paths
+
+
+def get_report_path(reports, report_type):
+    """Resolve a report path from the batch prediction result."""
+
+    if not isinstance(reports, dict):
+        return None
+
+    value = reports.get(report_type)
+
+    if not value:
+        return None
+
+    if isinstance(value, dict):
+        value = value.get("path") or value.get("file")
+
+    if not value:
+        return None
+
+    path = Path(str(value))
+
+    if path.exists() and path.is_file():
+        return path
+
+    return None
+
+
+def show_cv_batch_results(result):
+    """Display batch prediction summary and per-image results."""
+
+    if not isinstance(result, dict):
+        st.warning("No valid prediction result is available.")
+        return
+
+    summary = result.get("summary", {})
+
+    st.divider()
+    st.subheader("Prediction Summary")
+
+    m1, m2, m3, m4 = st.columns(4)
+
+    with m1:
+        st.metric(
+            "Total Images",
+            summary.get("total_images", 0)
+        )
+
+    with m2:
+        st.metric(
+            "Processed",
+            summary.get("processed", 0)
+        )
+
+    with m3:
+        st.metric(
+            "Failed",
+            summary.get("failed", 0)
+        )
+
+    with m4:
+        st.metric(
+            "Low Confidence",
+            summary.get("low_confidence", 0)
+        )
+
+    st.caption(
+        f"Logical batch size: {summary.get('batch_size', 0)} | "
+        f"Batches processed: {summary.get('batches_processed', 0)}"
+    )
+
+    results = result.get("results", [])
+
+    if not results:
+        st.info("No individual prediction results were returned.")
+        return
+
+    st.subheader("Image Prediction Results")
+
+    result_rows = []
+
+    for item in results:
+
+        result_rows.append({
+            "Image": item.get("filename", ""),
+            "Status": item.get("status", ""),
+            "Success": item.get("success", False),
+            "Predicted Class": item.get("predicted_class", ""),
+            "Confidence": (
+                round(float(item["confidence"]), 4)
+                if item.get("confidence") is not None
+                else None
+            ),
+            "Detections": item.get("detections_count", 0),
+            "Error": item.get("error", "")
+        })
+
+    results_df = pd.DataFrame(result_rows)
+
+    st.dataframe(
+        results_df,
+        use_container_width=True,
+        hide_index=True
+    )
+
+    with st.expander("View annotated images"):
+
+        annotated_items = [
+            item for item in results
+            if item.get("annotated_image_path")
+        ]
+
+        if not annotated_items:
+            st.info("No annotated images were generated.")
+        else:
+
+            for index, item in enumerate(annotated_items):
+
+                image_path = Path(
+                    item["annotated_image_path"]
+                )
+
+                if image_path.exists():
+
+                    st.markdown(
+                        f"**{item.get('filename', f'Image {index + 1}')}**"
+                    )
+
+                    st.image(
+                        str(image_path),
+                        use_container_width=True
+                    )
+
+    reports = result.get("reports", {})
+
+    st.subheader("Download Prediction Reports")
+
+    report_col1, report_col2 = st.columns(2)
+
+    with report_col1:
+
+        json_path = get_report_path(reports, "json")
+
+        if json_path:
+
+            st.download_button(
+                "⬇ Download JSON Report",
+                data=json_path.read_bytes(),
+                file_name="cv_batch_prediction_report.json",
+                mime="application/json",
+                key="cv_download_json",
+                use_container_width=True
+            )
+
+        else:
+            st.info("JSON report path is not available.")
+
+    with report_col2:
+
+        csv_path = get_report_path(reports, "csv")
+
+        if csv_path:
+
+            st.download_button(
+                "⬇ Download CSV Report",
+                data=csv_path.read_bytes(),
+                file_name="cv_batch_prediction_report.csv",
+                mime="text/csv",
+                key="cv_download_csv",
+                use_container_width=True
+            )
+
+        else:
+            st.info("CSV report path is not available.")
 
 
 # =====================================================
@@ -878,8 +1200,8 @@ if page == "Dashboard":
         (
             "👁️",
             "Computer Vision",
-            "Analyze images, detect objects and process videos.",
-            "COMING IN NEXT DEVELOPMENT STAGE"
+            "Upload YOLO models, detect objects and run batch image predictions.",
+            "ENGINE AVAILABLE"
         ),
         (
             "🧠",
@@ -912,8 +1234,9 @@ if page == "Dashboard":
     <div class="glass-card">
         <div class="metric-label">UNIVERSAL AI STUDIO MVP</div>
         <div class="metric-note">
-            Machine Learning workflow is available.
-            Computer Vision and Deep Learning modules are under development.
+            Machine Learning and Computer Vision batch prediction
+            workflows are available.
+            Deep Learning is under development.
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -1946,19 +2269,335 @@ elif page == "Machine Learning":
 
 
 # =====================================================
-# 9. COMPUTER VISION
+# 9. COMPUTER VISION ENGINE
 # =====================================================
 
 elif page == "Computer Vision":
 
     st.title("👁️ Computer Vision Engine")
 
-    st.write(
-        "Analyze images, detect objects and process videos."
+    st.caption(
+        "Load a computer vision model, upload images and perform "
+        "batch predictions with annotated outputs."
     )
 
-    st.info(
-        "The Computer Vision Engine will be added in the next development stage."
+    st.divider()
+
+    # =================================================
+    # 01 MODEL CONFIGURATION
+    # =================================================
+
+    st.subheader("01 · Model Configuration")
+
+    st.write(
+        "Upload your trained or pretrained Ultralytics YOLO model."
+    )
+
+    cv_task_options = {
+        "Object Detection": "object_detection",
+        "Image Segmentation": "segmentation",
+        "Object Tracking": "object_tracking"
+    }
+
+    model_col1, model_col2 = st.columns(2)
+
+    with model_col1:
+
+        selected_cv_task_label = st.selectbox(
+            "Select Computer Vision Task",
+            list(cv_task_options.keys()),
+            key="cv_task_selector"
+        )
+
+    selected_cv_task = cv_task_options[selected_cv_task_label]
+
+    with model_col2:
+
+        st.selectbox(
+            "Execution Device",
+            ["CPU"],
+            disabled=True,
+            key="cv_device_selector"
+        )
+
+    uploaded_cv_model = st.file_uploader(
+        "Upload YOLO Model (.pt)",
+        type=["pt"],
+        key="cv_model_uploader",
+        help="Upload a compatible Ultralytics YOLO model."
+    )
+
+    if uploaded_cv_model is not None:
+
+        st.info(
+            f"Selected model: {uploaded_cv_model.name}"
+        )
+
+        if st.button(
+            "Load Computer Vision Model",
+            key="cv_load_model",
+            use_container_width=True
+        ):
+
+            try:
+
+                with st.spinner("Loading Computer Vision model..."):
+
+                    model_path = save_uploaded_model(uploaded_cv_model)
+
+                    pipeline = get_cv_pipeline()
+
+                    load_result = pipeline.load_prediction_model(
+                        model_path=model_path,
+                        task=selected_cv_task
+                    )
+
+                    if (
+                        isinstance(load_result, dict)
+                        and load_result.get("success") is False
+                    ):
+                        raise RuntimeError(
+                            load_result.get("error", "Model loading failed.")
+                        )
+
+                    st.session_state.cv_model_loaded = True
+                    st.session_state.cv_model_name = uploaded_cv_model.name
+                    st.session_state.cv_model_path = model_path
+                    st.session_state.cv_model_task = selected_cv_task
+                    st.session_state.cv_batch_result = None
+
+                st.success(
+                    f"Model loaded successfully: {uploaded_cv_model.name}"
+                )
+
+            except Exception as error:
+
+                st.session_state.cv_model_loaded = False
+
+                st.error(
+                    f"Model loading failed: {error}"
+                )
+
+    if st.session_state.cv_model_loaded:
+
+        st.success(
+            f"Active Model: {st.session_state.cv_model_name}"
+        )
+
+        st.caption(
+            f"Task: {st.session_state.cv_model_task} | Device: CPU"
+        )
+
+    else:
+
+        st.warning(
+            "No Computer Vision model is currently loaded. "
+            "Upload a YOLO .pt model and click Load Computer Vision Model."
+        )
+
+    # =================================================
+    # 02 BATCH IMAGE UPLOAD
+    # =================================================
+
+    st.divider()
+    st.subheader("02 · Batch Image Upload")
+
+    st.write(
+        "Upload multiple images together. Supported image formats: "
+        "JPG, JPEG, PNG, BMP, WEBP, TIF and TIFF."
+    )
+
+    uploaded_cv_images = st.file_uploader(
+        "Choose images for prediction",
+        type=[
+            "jpg",
+            "jpeg",
+            "png",
+            "bmp",
+            "webp",
+            "tif",
+            "tiff"
+        ],
+        accept_multiple_files=True,
+        key="cv_batch_image_uploader"
+    )
+
+    if uploaded_cv_images:
+
+        st.success(
+            f"{len(uploaded_cv_images)} image(s) selected."
+        )
+
+        with st.expander("Preview uploaded images"):
+
+            preview_columns = st.columns(3)
+
+            for index, uploaded_image in enumerate(uploaded_cv_images):
+
+                with preview_columns[index % 3]:
+
+                    st.image(
+                        uploaded_image,
+                        caption=uploaded_image.name,
+                        use_container_width=True
+                    )
+
+    else:
+
+        st.info(
+            "Upload one or more images to prepare a batch prediction."
+        )
+
+    # =================================================
+    # 03 PREDICTION SETTINGS
+    # =================================================
+
+    st.divider()
+    st.subheader("03 · Prediction Settings")
+
+    settings_col1, settings_col2 = st.columns(2)
+
+    with settings_col1:
+
+        cv_confidence = st.slider(
+            "Detection Confidence Threshold",
+            min_value=0.05,
+            max_value=0.95,
+            value=0.25,
+            step=0.05,
+            key="cv_confidence"
+        )
+
+        cv_image_size = st.select_slider(
+            "Image Processing Size",
+            options=[320, 416, 512, 640, 768, 960, 1024, 1280],
+            value=640,
+            key="cv_image_size"
+        )
+
+    with settings_col2:
+
+        cv_batch_size = st.slider(
+            "Logical Batch Size",
+            min_value=1,
+            max_value=64,
+            value=16,
+            step=1,
+            key="cv_batch_size"
+        )
+
+        cv_min_confidence = st.slider(
+            "Minimum Confidence for Result Flag",
+            min_value=0.0,
+            max_value=1.0,
+            value=0.0,
+            step=0.05,
+            key="cv_min_confidence"
+        )
+
+    st.caption(
+        "The batch size controls progress grouping. Images are processed "
+        "sequentially to keep CPU and memory usage manageable."
+    )
+
+    # =================================================
+    # 04 RUN BATCH PREDICTION
+    # =================================================
+
+    st.divider()
+    st.subheader("04 · Run Batch Prediction")
+
+    prediction_disabled = (
+        not st.session_state.cv_model_loaded
+        or not uploaded_cv_images
+    )
+
+    if st.button(
+        "🚀 Start Batch Prediction",
+        key="cv_start_batch_prediction",
+        use_container_width=True,
+        disabled=prediction_disabled
+    ):
+
+        try:
+
+            with st.spinner(
+                "Running Computer Vision predictions..."
+            ):
+
+                pipeline = get_cv_pipeline()
+
+                pipeline.set_batch_size(cv_batch_size)
+
+                image_paths = save_uploaded_images(
+                    uploaded_cv_images
+                )
+
+                batch_result = pipeline.predict_batch(
+                    images=image_paths,
+                    confidence=cv_confidence,
+                    image_size=cv_image_size,
+                    min_confidence=cv_min_confidence,
+                    save_annotated=True
+                )
+
+                if not isinstance(batch_result, dict):
+                    raise RuntimeError(
+                        "The batch prediction pipeline returned an invalid result."
+                    )
+
+                if batch_result.get("success") is False:
+                    raise RuntimeError(
+                        batch_result.get("error", "Batch prediction failed.")
+                    )
+
+                st.session_state.cv_batch_result = batch_result
+
+            st.success(
+                "Batch prediction process completed."
+            )
+
+        except Exception as error:
+
+            st.error(
+                f"Batch prediction failed: {error}"
+            )
+
+    # =================================================
+    # 05 PREDICTION RESULTS
+    # =================================================
+
+    if st.session_state.cv_batch_result is not None:
+
+        show_cv_batch_results(
+            st.session_state.cv_batch_result
+        )
+
+    # =================================================
+    # 06 WORKSPACE INFORMATION
+    # =================================================
+
+    st.divider()
+    st.subheader("05 · Computer Vision Workspace")
+
+    st.markdown("""
+    <div class="cv-panel">
+        <div class="cv-panel-title">SUPPORTED WORKFLOW</div>
+        <div class="cv-muted">
+            1. Upload a compatible YOLO model.<br>
+            2. Select the Computer Vision task.<br>
+            3. Upload multiple images.<br>
+            4. Configure prediction settings.<br>
+            5. Run batch prediction.<br>
+            6. Review annotated images and download reports.
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.caption(
+        "Current interface supports Ultralytics YOLO image prediction. "
+        "Classification checkpoint loading, video prediction and training "
+        "will be integrated in their respective development stages."
     )
 
 

@@ -61,6 +61,7 @@ def test_real_classification_model_training(tmp_path):
     assert isinstance(selection, dict)
     assert selection.get("success") is not False
 
+    # Real CPU training without downloading pretrained weights.
     result = pipeline.train_model(
         model_name="mobilenet_v3_small",
         epochs=1,
@@ -85,4 +86,4 @@ def test_real_classification_model_training(tmp_path):
 
     assert model_path is not None
     assert Path(model_path).exists()
-
+     
