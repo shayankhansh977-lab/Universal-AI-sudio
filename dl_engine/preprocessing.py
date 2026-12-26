@@ -1,133 +1,93 @@
 
 """
 Universal AI Studio - Deep Learning Preprocessing Engine
-=======================================================
 
 Supports:
-1. Tabular datasets: CSV / Excel
-2. Image classification datasets
-3. Cleaning and preprocessing as separate stages
-4. Train / validation / test splitting
-5. Leakage-safe feature preprocessing
-6. CPU and RAM-conscious TensorFlow image pipelines
-
-Dependencies:
-    pandas
-    numpy
-    scikit-learn
-    tensorflow
-    Pillow
+- Tabular CSV / Excel preprocessing
+- Image classification preprocessing
+- Automatic string-to-integer image label mapping
+- Train / validation / test splitting
+- Leakage-safe tabular preprocessing
+- CPU/RAM-conscious TensorFlow image pipelines
 """
 
 from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
-from sklearn.preprocessing import LabelEncoder, OneHotEncoder, StandardScaler
+from sklearn.preprocessing import (
+    LabelEncoder,
+    OneHotEncoder,
+    StandardScaler,
+)
 from sklearn.pipeline import Pipeline
 from sklearn.model_selection import train_test_split
 
 
 class PreprocessingError(Exception):
-    """Raised when dataset preprocessing cannot be completed."""
+    """Raised when preprocessing cannot be completed."""
 
 
 class DataPreprocessor:
-    """
-    Main preprocessing class for Universal AI Studio.
-
-    Tabular workflow:
-        clean_tabular()
-        prepare_tabular()
-
-    Image workflow:
-        prepare_image_datasets()
-    """
 
     def __init__(self, random_state: int = 42):
         self.random_state = int(random_state)
 
-    # =========================================================
-    # 1. TABULAR DATA CLEANING
-    # =========================================================
+    # =====================================================
+    # TABULAR CLEANING
+    # =====================================================
 
-    def clean_tabular(
-        self,
-        dataframe: pd.DataFrame,
-    ) -> tuple[pd.DataFrame, dict]:
-        """
-        Clean a tabular dataset without encoding or scaling it.
-
-        Operations:
-        - Make a copy of the original DataFrame.
-        - Remove completely empty columns.
-        - Convert whitespace-only strings to missing values.
-        - Remove duplicate rows.
-        - Preserve remaining missing values for preprocessing.
-
-        Returns:
-            cleaned_dataframe, cleaning_report
-        """
+    def clean_tabular(self, dataframe: pd.DataFrame):
 
         if not isinstance(dataframe, pd.DataFrame):
-            raise PreprocessingError(
-                "Input must be a pandas DataFrame."
-            )
+            raise PreprocessingError("Input must be a pandas DataFrame.")
 
         if dataframe.empty:
-            raise PreprocessingError(
-                "Dataset is empty. Upload a dataset containing rows."
-            )
+            raise PreprocessingError("Dataset is empty.")
 
         df = dataframe.copy(deep=True)
 
         original_rows = len(df)
         original_columns = len(df.columns)
 
-        # Convert whitespace-only text into missing values.
-        for column in df.select_dtypes(include=["object", "string"]).columns:
+        for column in df.select_dtypes(
+            include=["object", "string"]
+        ).columns:
+
             df[column] = df[column].apply(
                 lambda value: (
                     np.nan
                     if isinstance(value, str) and not value.strip()
-                    else value.strip() if isinstance(value, str) else value
+                    else value.strip()
+                    if isinstance(value, str)
+                    else value
                 )
             )
 
-        # Remove columns containing no usable values.
         empty_columns = [
-            column
-            for column in df.columns
+            column for column in df.columns
             if df[column].isna().all()
         ]
 
         if empty_columns:
             df = df.drop(columns=empty_columns)
 
-        # Remove exact duplicate rows.
         duplicates_removed = int(df.duplicated().sum())
 
         if duplicates_removed:
             df = df.drop_duplicates().reset_index(drop=True)
 
-        if df.empty:
+        if df.empty or len(df.columns) == 0:
             raise PreprocessingError(
-                "No usable rows remain after cleaning."
+                "No usable data remains after cleaning."
             )
-
-        if len(df.columns) == 0:
-            raise PreprocessingError(
-                "No usable columns remain after cleaning."
-            )
-
-        missing_values = int(df.isna().sum().sum())
 
         report = {
             "original_rows": original_rows,
@@ -137,7 +97,7 @@ class DataPreprocessor:
             "cleaned_columns": len(df.columns),
             "empty_columns_removed": empty_columns,
             "duplicates_removed": duplicates_removed,
-            "missing_values_remaining": missing_values,
+            "missing_values_remaining": int(df.isna().sum().sum()),
             "missing_values_by_column": {
                 str(column): int(count)
                 for column, count in df.isna().sum().items()
@@ -147,23 +107,15 @@ class DataPreprocessor:
 
         return df, report
 
-    # =========================================================
-    # 2. TASK TYPE DETECTION
-    # =========================================================
+    # =====================================================
+    # TASK DETECTION
+    # =====================================================
 
     @staticmethod
     def detect_task_type(
         target: pd.Series,
         requested_task: str = "auto",
     ) -> str:
-        """
-        Detect classification or regression.
-
-        Explicit options:
-            auto
-            classification
-            regression
-        """
 
         requested_task = str(requested_task).lower().strip()
 
@@ -193,33 +145,25 @@ class DataPreprocessor:
         unique_count = int(target.nunique())
         row_count = len(target)
 
-        classification_threshold = max(
-            20,
-            int(math.ceil(row_count * 0.05)),
+        threshold = max(20, int(math.ceil(row_count * 0.05)))
+
+        return (
+            "classification"
+            if unique_count <= threshold
+            else "regression"
         )
 
-        if unique_count <= classification_threshold:
-            return "classification"
-
-        return "regression"
-
-    # =========================================================
-    # 3. SAFE DATA SPLITTING
-    # =========================================================
+    # =====================================================
+    # TABULAR SPLITTING
+    # =====================================================
 
     def _split_indices(
         self,
-        y: pd.Series,
-        task_type: str,
-        test_size: float,
-        validation_size: float,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
-        """
-        Split row indices into train, validation and test.
-
-        Sizes are fractions of the complete dataset.
-        Stratification is attempted for classification.
-        """
+        y,
+        task_type,
+        test_size,
+        validation_size,
+    ):
 
         if not 0 < test_size < 1:
             raise PreprocessingError(
@@ -240,144 +184,107 @@ class DataPreprocessor:
 
         if len(indices) < 6:
             raise PreprocessingError(
-                "At least 6 usable rows are required for "
-                "train/validation/test splitting."
+                "At least 6 usable rows are required."
             )
 
         warnings = []
-
-        stratify_first = None
+        stratify = None
 
         if task_type == "classification":
             counts = y.value_counts(dropna=False)
 
             if len(counts) > 1 and counts.min() >= 2:
-                stratify_first = y
+                stratify = y
             else:
                 warnings.append(
-                    "Stratification was disabled because one or more "
-                    "classes have fewer than 2 samples."
+                    "Stratification disabled due to small class counts."
                 )
 
         try:
-            train_val_indices, test_indices = train_test_split(
+            train_val, test = train_test_split(
                 indices,
                 test_size=test_size,
                 random_state=self.random_state,
-                stratify=stratify_first,
+                stratify=stratify,
             )
         except ValueError:
             warnings.append(
-                "Stratified test split was not possible; "
-                "using a regular random split."
+                "Stratified test split failed; regular split used."
             )
 
-            train_val_indices, test_indices = train_test_split(
+            train_val, test = train_test_split(
                 indices,
                 test_size=test_size,
                 random_state=self.random_state,
             )
 
-        relative_validation_size = (
-            validation_size / (1.0 - test_size)
-        )
+        relative_validation = validation_size / (1.0 - test_size)
 
         stratify_second = None
 
         if task_type == "classification":
-            train_val_y = y.iloc[train_val_indices]
+            train_val_y = y.iloc[train_val]
             counts = train_val_y.value_counts(dropna=False)
 
             if len(counts) > 1 and counts.min() >= 2:
                 stratify_second = train_val_y
 
         try:
-            train_indices, validation_indices = train_test_split(
-                train_val_indices,
-                test_size=relative_validation_size,
+            train, validation = train_test_split(
+                train_val,
+                test_size=relative_validation,
                 random_state=self.random_state,
                 stratify=stratify_second,
             )
         except ValueError:
             warnings.append(
-                "Stratified validation split was not possible; "
-                "using a regular random split."
+                "Stratified validation split failed; regular split used."
             )
 
-            train_indices, validation_indices = train_test_split(
-                train_val_indices,
-                test_size=relative_validation_size,
+            train, validation = train_test_split(
+                train_val,
+                test_size=relative_validation,
                 random_state=self.random_state,
             )
 
-        if len(train_indices) == 0 or len(validation_indices) == 0:
+        if len(train) == 0 or len(validation) == 0 or len(test) == 0:
             raise PreprocessingError(
-                "Dataset is too small for the requested split sizes."
+                "Dataset is too small for the requested splits."
             )
 
         return (
-            np.asarray(train_indices),
-            np.asarray(validation_indices),
-            np.asarray(test_indices),
+            np.asarray(train),
+            np.asarray(validation),
+            np.asarray(test),
             warnings,
         )
 
-    # =========================================================
-    # 4. TABULAR PREPROCESSING
-    # =========================================================
+    # =====================================================
+    # TABULAR PREPROCESSING
+    # =====================================================
 
     def prepare_tabular(
         self,
-        dataframe: pd.DataFrame,
-        target_column: str,
-        task_type: str = "auto",
-        test_size: float = 0.20,
-        validation_size: float = 0.10,
-        scaling: bool = True,
-        encoding: str = "onehot",
-    ) -> dict:
-        """
-        Prepare tabular data for ANN training.
-
-        Important:
-        - Target is separated from input features.
-        - Missing target rows are removed.
-        - Numeric/categorical imputers fit on training data only.
-        - Encoder and scaler fit on training data only.
-        - Original cleaned DataFrame remains readable.
-
-        Returns a dictionary containing:
-            X_train, X_validation, X_test
-            y_train, y_validation, y_test
-            preprocessor
-            target_encoder
-            feature_names
-            classes
-            task_type
-            cleaned_dataframe
-            report
-        """
+        dataframe,
+        target_column,
+        task_type="auto",
+        test_size=0.20,
+        validation_size=0.10,
+        scaling=True,
+        encoding="onehot",
+    ):
 
         cleaned_df, cleaning_report = self.clean_tabular(dataframe)
 
         if target_column not in cleaned_df.columns:
             raise PreprocessingError(
-                f"Target column '{target_column}' was not found "
-                "in the cleaned dataset."
+                f"Target column '{target_column}' was not found."
             )
 
-        # The target must not be used as an input feature.
         df = cleaned_df.copy()
-
         original_row_count = len(df)
 
-        if df[target_column].isna().any():
-            df = df.dropna(subset=[target_column]).reset_index(drop=True)
-
-        if df.empty:
-            raise PreprocessingError(
-                "No rows remain after removing missing target values."
-            )
+        df = df.dropna(subset=[target_column]).reset_index(drop=True)
 
         target_missing_removed = original_row_count - len(df)
 
@@ -391,8 +298,10 @@ class DataPreprocessor:
             requested_task=task_type,
         )
 
-        # Regression target must be numeric.
+        invalid_target_count = 0
+
         if selected_task == "regression":
+
             numeric_target = pd.to_numeric(
                 df[target_column],
                 errors="coerce",
@@ -401,35 +310,28 @@ class DataPreprocessor:
             invalid_target_count = int(numeric_target.isna().sum())
 
             df[target_column] = numeric_target
-
             df = df.dropna(subset=[target_column]).reset_index(drop=True)
 
             if len(df) < 6:
                 raise PreprocessingError(
-                    "Not enough valid numeric target values "
-                    "for regression."
+                    "Not enough valid numeric target values."
                 )
-        else:
-            invalid_target_count = 0
 
         feature_columns = [
-            column
-            for column in df.columns
+            column for column in df.columns
             if column != target_column
         ]
 
         if not feature_columns:
             raise PreprocessingError(
-                "No feature columns remain after separating the target."
+                "No feature columns remain after separating target."
             )
 
         X = df[feature_columns].copy()
         y = df[target_column].copy()
 
-        # Remove feature columns that are completely empty.
         empty_features = [
-            column
-            for column in X.columns
+            column for column in X.columns
             if X[column].isna().all()
         ]
 
@@ -437,36 +339,28 @@ class DataPreprocessor:
             X = X.drop(columns=empty_features)
 
         if X.shape[1] == 0:
-            raise PreprocessingError(
-                "All feature columns are empty."
-            )
+            raise PreprocessingError("All feature columns are empty.")
 
         feature_columns = list(X.columns)
 
-        # Detect numeric and categorical features.
         numeric_columns = list(
             X.select_dtypes(include=[np.number]).columns
         )
 
         categorical_columns = [
-            column
-            for column in feature_columns
+            column for column in feature_columns
             if column not in numeric_columns
         ]
 
         encoding = str(encoding).lower().strip()
 
-        if encoding not in {"onehot"}:
+        if encoding != "onehot":
             raise PreprocessingError(
                 "Currently supported encoding option: onehot."
             )
 
-        # Numeric pipeline.
         numeric_steps = [
-            (
-                "imputer",
-                SimpleImputer(strategy="median"),
-            )
+            ("imputer", SimpleImputer(strategy="median"))
         ]
 
         if scaling:
@@ -476,15 +370,13 @@ class DataPreprocessor:
 
         numeric_pipeline = Pipeline(numeric_steps)
 
-        # Categorical pipeline.
         try:
-            one_hot_encoder = OneHotEncoder(
+            encoder = OneHotEncoder(
                 handle_unknown="ignore",
                 sparse_output=False,
             )
         except TypeError:
-            # Compatibility with older scikit-learn versions.
-            one_hot_encoder = OneHotEncoder(
+            encoder = OneHotEncoder(
                 handle_unknown="ignore",
                 sparse=False,
             )
@@ -495,10 +387,7 @@ class DataPreprocessor:
                     "imputer",
                     SimpleImputer(strategy="most_frequent"),
                 ),
-                (
-                    "encoder",
-                    one_hot_encoder,
-                ),
+                ("encoder", encoder),
             ]
         )
 
@@ -506,11 +395,7 @@ class DataPreprocessor:
 
         if numeric_columns:
             transformers.append(
-                (
-                    "numeric",
-                    numeric_pipeline,
-                    numeric_columns,
-                )
+                ("numeric", numeric_pipeline, numeric_columns)
             )
 
         if categorical_columns:
@@ -534,10 +419,10 @@ class DataPreprocessor:
             test_indices,
             split_warnings,
         ) = self._split_indices(
-            y=y,
-            task_type=selected_task,
-            test_size=test_size,
-            validation_size=validation_size,
+            y,
+            selected_task,
+            test_size,
+            validation_size,
         )
 
         X_train_df = X.iloc[train_indices].copy()
@@ -548,11 +433,11 @@ class DataPreprocessor:
         y_validation_raw = y.iloc[validation_indices].copy()
         y_test_raw = y.iloc[test_indices].copy()
 
-        # Fit only on training features.
         try:
             X_train = preprocessor.fit_transform(X_train_df)
             X_validation = preprocessor.transform(X_validation_df)
             X_test = preprocessor.transform(X_test_df)
+
         except Exception as exc:
             raise PreprocessingError(
                 f"Feature preprocessing failed: {exc}"
@@ -566,10 +451,8 @@ class DataPreprocessor:
         classes = None
 
         if selected_task == "classification":
-            target_encoder = LabelEncoder()
 
-            # Label vocabulary only; feature statistics remain
-            # fitted exclusively on training data.
+            target_encoder = LabelEncoder()
             target_encoder.fit(y)
 
             y_train = target_encoder.transform(y_train_raw)
@@ -577,8 +460,7 @@ class DataPreprocessor:
             y_test = target_encoder.transform(y_test_raw)
 
             classes = [
-                str(value)
-                for value in target_encoder.classes_
+                str(value) for value in target_encoder.classes_
             ]
 
             y_train = y_train.astype(np.int32)
@@ -619,6 +501,7 @@ class DataPreprocessor:
             "encoding": encoding,
             "classes": classes,
             "warnings": split_warnings,
+            "cleaning_report": cleaning_report,
         }
 
         return {
@@ -639,25 +522,12 @@ class DataPreprocessor:
             "report": report,
         }
 
-    # =========================================================
-    # 5. IMAGE DATASET RECORD EXTRACTION
-    # =========================================================
+    # =====================================================
+    # IMAGE RECORD EXTRACTION — FIXED
+    # =====================================================
 
     @staticmethod
-    def _extract_image_records(
-        image_data: Any,
-    ) -> tuple[list[str], list[int], list[str]]:
-        """
-        Accept image dataset results from DatasetLoader.
-
-        Supported input:
-            {
-                "images": [{"path": "...", "label": 0}, ...],
-                "class_names": ["cat", "dog"]
-            }
-
-        Also supports common path/label record key variants.
-        """
+    def _extract_image_records(image_data: Any):
 
         if not isinstance(image_data, dict):
             raise PreprocessingError(
@@ -686,11 +556,26 @@ class DataPreprocessor:
 
         class_names = [str(name) for name in class_names]
 
+        if len(set(class_names)) != len(class_names):
+            raise PreprocessingError(
+                "Duplicate class names were found."
+            )
+
+        # IMPORTANT FIX:
+        # DatasetLoader provides labels such as "circle",
+        # "square", "triangle". Convert these names into IDs.
+        label_mapping = {
+            class_name: index
+            for index, class_name in enumerate(class_names)
+        }
+
         paths = []
         labels = []
 
         for index, record in enumerate(records):
+
             if isinstance(record, dict):
+
                 path = (
                     record.get("path")
                     or record.get("filepath")
@@ -706,6 +591,7 @@ class DataPreprocessor:
                     label = record.get("class_index")
 
             elif isinstance(record, (tuple, list)) and len(record) >= 2:
+
                 path, label = record[0], record[1]
 
             else:
@@ -725,16 +611,36 @@ class DataPreprocessor:
                     f"Image file does not exist: {path}"
                 )
 
-            try:
-                label = int(label)
-            except (TypeError, ValueError) as exc:
-                raise PreprocessingError(
-                    f"Invalid image label at record {index}."
-                ) from exc
+            # Handle string labels: "circle", "square", etc.
+            if isinstance(label, str):
+
+                label_text = label.strip()
+
+                if label_text in label_mapping:
+                    label = label_mapping[label_text]
+
+                else:
+                    try:
+                        label = int(label_text)
+                    except ValueError as exc:
+                        raise PreprocessingError(
+                            f"Unknown image label '{label_text}' "
+                            f"at record {index}. Expected one of: "
+                            f"{class_names}"
+                        ) from exc
+
+            else:
+                try:
+                    label = int(label)
+                except (TypeError, ValueError) as exc:
+                    raise PreprocessingError(
+                        f"Invalid image label at record {index}."
+                    ) from exc
 
             if label < 0 or label >= len(class_names):
                 raise PreprocessingError(
-                    f"Image label {label} is outside the class range."
+                    f"Image label {label} at record {index} "
+                    f"is outside the valid class range."
                 )
 
             paths.append(path)
@@ -747,52 +653,29 @@ class DataPreprocessor:
 
         return paths, labels, class_names
 
-    # =========================================================
-    # 6. IMAGE DATASET PREPROCESSING
-    # =========================================================
+    # =====================================================
+    # IMAGE PREPROCESSING
+    # =====================================================
 
     def prepare_image_datasets(
         self,
         image_data: dict,
-        image_size: tuple[int, int] = (128, 128),
-        batch_size: int = 16,
-        test_size: float = 0.15,
-        validation_size: float = 0.15,
-        augment: bool = False,
-        parallel_calls: int = 2,
-    ) -> dict:
-        """
-        Create CPU/RAM-conscious TensorFlow image datasets.
-
-        Features:
-        - Train / validation / test split.
-        - Aspect-ratio-preserving resize with padding.
-        - RGB conversion.
-        - Pixel normalization to [0, 1].
-        - Optional training-only augmentation.
-        - Lazy image loading with tf.data.
-        - No full-dataset image caching.
-
-        Returns:
-            train_dataset
-            validation_dataset
-            test_dataset
-            class_names
-            report
-        """
+        image_size=(128, 128),
+        batch_size=16,
+        test_size=0.15,
+        validation_size=0.15,
+        augment=False,
+        parallel_calls=2,
+    ):
 
         try:
             import tensorflow as tf
         except ImportError as exc:
             raise PreprocessingError(
-                "TensorFlow is required for image preprocessing. "
-                "Install it using: python -m pip install tensorflow"
+                "TensorFlow is required for image preprocessing."
             ) from exc
 
-        if (
-            not isinstance(image_size, (tuple, list))
-            or len(image_size) != 2
-        ):
+        if not isinstance(image_size, (tuple, list)) or len(image_size) != 2:
             raise PreprocessingError(
                 "image_size must be a tuple such as (128, 128)."
             )
@@ -806,18 +689,27 @@ class DataPreprocessor:
 
         if height > 1024 or width > 1024:
             raise PreprocessingError(
-                "For CPU/RAM safety, image dimensions cannot exceed "
-                "1024 x 1024 in this preprocessing pipeline."
+                "Image dimensions cannot exceed 1024 x 1024."
             )
 
-        if batch_size < 1 or batch_size > 128:
+        if not 1 <= batch_size <= 128:
             raise PreprocessingError(
                 "batch_size must be between 1 and 128."
             )
 
-        if parallel_calls < 1 or parallel_calls > 8:
+        if not 1 <= parallel_calls <= 8:
             raise PreprocessingError(
                 "parallel_calls must be between 1 and 8."
+            )
+
+        if not 0 < test_size < 1 or not 0 < validation_size < 1:
+            raise PreprocessingError(
+                "Split sizes must be between 0 and 1."
+            )
+
+        if test_size + validation_size >= 0.8:
+            raise PreprocessingError(
+                "Combined validation and test sizes must be below 80%."
             )
 
         paths, labels, class_names = self._extract_image_records(
@@ -829,15 +721,15 @@ class DataPreprocessor:
 
         if len(paths) < 10:
             raise PreprocessingError(
-                "At least 10 images are recommended for "
-                "train/validation/test splitting."
+                "At least 10 images are required for image splitting."
             )
 
-        # Stratified split when each class has enough images.
         class_counts = np.bincount(
             labels_array,
             minlength=len(class_names),
         )
+
+        warnings = []
 
         stratify = (
             labels_array
@@ -845,12 +737,10 @@ class DataPreprocessor:
             else None
         )
 
-        warnings = []
-
         if stratify is None:
             warnings.append(
-                "Image stratification was disabled because "
-                "one or more classes have fewer than 3 images."
+                "Image stratification disabled because a class "
+                "has fewer than 3 images."
             )
 
         try:
@@ -862,8 +752,7 @@ class DataPreprocessor:
             )
         except ValueError:
             warnings.append(
-                "Stratified image test split failed; "
-                "using a regular random split."
+                "Stratified image test split failed; regular split used."
             )
 
             train_val_indices, test_indices = train_test_split(
@@ -880,21 +769,18 @@ class DataPreprocessor:
 
         stratify_validation = None
 
-        if len(np.unique(train_val_labels)) > 1:
-            validation_counts = np.bincount(
-                train_val_labels,
-                minlength=len(class_names),
-            )
+        validation_counts = np.bincount(
+            train_val_labels,
+            minlength=len(class_names),
+        )
 
-            nonzero_counts = validation_counts[
-                validation_counts > 0
-            ]
+        nonzero_counts = validation_counts[validation_counts > 0]
 
-            if (
-                len(nonzero_counts) > 1
-                and nonzero_counts.min() >= 2
-            ):
-                stratify_validation = train_val_labels
+        if (
+            len(nonzero_counts) > 1
+            and nonzero_counts.min() >= 2
+        ):
+            stratify_validation = train_val_labels
 
         try:
             train_indices, validation_indices = train_test_split(
@@ -905,8 +791,7 @@ class DataPreprocessor:
             )
         except ValueError:
             warnings.append(
-                "Stratified image validation split failed; "
-                "using a regular random split."
+                "Stratified validation split failed; regular split used."
             )
 
             train_indices, validation_indices = train_test_split(
@@ -916,21 +801,21 @@ class DataPreprocessor:
             )
 
         def select_records(selected_indices):
+
             selected_paths = [
-                paths[int(index)]
-                for index in selected_indices
+                paths[int(index)] for index in selected_indices
             ]
 
-            selected_labels = labels_array[
-                selected_indices
-            ]
+            selected_labels = labels_array[selected_indices]
 
             return selected_paths, selected_labels
 
         train_paths, train_labels = select_records(train_indices)
+
         validation_paths, validation_labels = select_records(
             validation_indices
         )
+
         test_paths, test_labels = select_records(test_indices)
 
         if not train_paths or not validation_paths or not test_paths:
@@ -938,7 +823,6 @@ class DataPreprocessor:
                 "Image dataset is too small for the requested splits."
             )
 
-        # Random augmentation is applied only to training images.
         augmenter = None
 
         if augment:
@@ -952,6 +836,7 @@ class DataPreprocessor:
             )
 
         def load_and_preprocess(path, label, training=False):
+
             image_bytes = tf.io.read_file(path)
 
             image = tf.io.decode_image(
@@ -962,7 +847,6 @@ class DataPreprocessor:
 
             image.set_shape([None, None, 3])
 
-            # Preserve aspect ratio and pad to fixed dimensions.
             image = tf.image.resize_with_pad(
                 image,
                 target_height=height,
@@ -989,11 +873,9 @@ class DataPreprocessor:
             selected_labels,
             training=False,
         ):
+
             dataset = tf.data.Dataset.from_tensor_slices(
-                (
-                    selected_paths,
-                    selected_labels,
-                )
+                (selected_paths, selected_labels)
             )
 
             if training:
@@ -1017,7 +899,6 @@ class DataPreprocessor:
                 drop_remainder=False,
             )
 
-            # Small prefetch buffer to avoid excessive RAM use.
             dataset = dataset.prefetch(1)
 
             return dataset
@@ -1031,13 +912,11 @@ class DataPreprocessor:
         validation_dataset = create_dataset(
             validation_paths,
             validation_labels,
-            training=False,
         )
 
         test_dataset = create_dataset(
             test_paths,
             test_labels,
-            training=False,
         )
 
         report = {
@@ -1070,25 +949,19 @@ class DataPreprocessor:
         }
 
 
-# =============================================================
+# =====================================================
 # CONVENIENCE FUNCTIONS
-# =============================================================
+# =====================================================
 
-def clean_tabular_dataset(
-    dataframe: pd.DataFrame,
-) -> tuple[pd.DataFrame, dict]:
-    """Convenience wrapper for tabular cleaning."""
-
+def clean_tabular_dataset(dataframe):
     return DataPreprocessor().clean_tabular(dataframe)
 
 
 def prepare_tabular_dataset(
-    dataframe: pd.DataFrame,
-    target_column: str,
+    dataframe,
+    target_column,
     **kwargs,
-) -> dict:
-    """Convenience wrapper for tabular preprocessing."""
-
+):
     return DataPreprocessor().prepare_tabular(
         dataframe=dataframe,
         target_column=target_column,
@@ -1096,12 +969,7 @@ def prepare_tabular_dataset(
     )
 
 
-def prepare_image_dataset(
-    image_data: dict,
-    **kwargs,
-) -> dict:
-    """Convenience wrapper for image preprocessing."""
-
+def prepare_image_dataset(image_data, **kwargs):
     return DataPreprocessor().prepare_image_datasets(
         image_data=image_data,
         **kwargs,
