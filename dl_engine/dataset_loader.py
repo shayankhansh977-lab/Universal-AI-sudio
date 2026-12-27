@@ -2,6 +2,7 @@
 from pathlib import Path
 from zipfile import ZipFile
 import shutil
+import stat
 
 import pandas as pd
 
@@ -12,6 +13,7 @@ class DatasetLoaderError(Exception):
 
 class DatasetLoader:
     TABULAR_EXTENSIONS = {".csv", ".xlsx", ".xls"}
+
     IMAGE_EXTENSIONS = {
         ".jpg", ".jpeg", ".png", ".bmp",
         ".webp", ".tif", ".tiff"
@@ -25,6 +27,7 @@ class DatasetLoader:
     ):
         self.workspace_dir = Path(workspace_dir)
         self.workspace_dir.mkdir(parents=True, exist_ok=True)
+
         self.max_zip_files = max_zip_files
         self.max_zip_size_bytes = max_zip_size_mb * 1024 * 1024
 
@@ -36,6 +39,10 @@ class DatasetLoader:
 
         return path.resolve()
 
+    # --------------------------------------------------
+    # FILE TYPE DETECTION
+    # --------------------------------------------------
+
     def detect_dataset_type(self, path):
         path = self._validate_path(path)
 
@@ -44,8 +51,10 @@ class DatasetLoader:
 
             if ext in self.TABULAR_EXTENSIONS:
                 return "tabular"
+
             if ext == ".zip":
                 return "zip"
+
             if ext in self.IMAGE_EXTENSIONS:
                 return "image"
 
@@ -57,6 +66,7 @@ class DatasetLoader:
             f.is_file() and f.suffix.lower() in self.IMAGE_EXTENSIONS
             for f in files
         )
+
         has_tabular = any(
             f.is_file() and f.suffix.lower() in self.TABULAR_EXTENSIONS
             for f in files
@@ -64,8 +74,10 @@ class DatasetLoader:
 
         if has_images and has_tabular:
             return "mixed"
+
         if has_images:
             return "image"
+
         if has_tabular:
             return "tabular"
 
@@ -87,6 +99,12 @@ class DatasetLoader:
             )
 
         destination = Path(destination).resolve()
+
+        if destination in {
+            self.workspace_dir.resolve(),
+            Path(destination.anchor)
+        }:
+            raise DatasetLoaderError("Unsafe extraction destination.")
 
         if destination.exists():
             shutil.rmtree(destination)
@@ -113,7 +131,7 @@ class DatasetLoader:
 
                     unix_mode = (item.external_attr >> 16) & 0o170000
 
-                    if unix_mode == 0o120000:
+                    if unix_mode == stat.S_IFLNK:
                         raise DatasetLoaderError(
                             "Symbolic links are not allowed in ZIP."
                         )
@@ -183,6 +201,7 @@ class DatasetLoader:
 
         except DatasetLoaderError:
             raise
+
         except Exception as error:
             raise DatasetLoaderError(
                 f"Tabular loading failed: {error}"
@@ -229,60 +248,87 @@ class DatasetLoader:
         }
 
     # --------------------------------------------------
-    # IMAGE DATASET
+    # IMAGE HELPERS
     # --------------------------------------------------
+
+    def _has_images(self, directory, recursive=True):
+        directory = Path(directory)
+
+        if not directory.is_dir():
+            return False
+
+        iterator = (
+            directory.rglob("*") if recursive
+            else directory.iterdir()
+        )
+
+        return any(
+            item.is_file()
+            and item.suffix.lower() in self.IMAGE_EXTENSIONS
+            for item in iterator
+        )
 
     def _find_image_root(self, directory):
         """
-        Finds the directory containing class folders.
+        Find the directory containing class folders.
 
-        Supports:
-            dataset/cats/image.jpg
-            dataset/dogs/image.jpg
-
-        Also supports:
-            extracted/dataset/cats/image.jpg
-            extracted/dataset/dogs/image.jpg
+        Supports wrapper directories and single-class datasets.
         """
-        directory = Path(directory)
 
-        entries = list(directory.iterdir())
+        directory = Path(directory).resolve()
 
-        direct_images = [
-            item for item in entries
-            if item.is_file()
-            and item.suffix.lower() in self.IMAGE_EXTENSIONS
-        ]
+        if not directory.is_dir():
+            raise DatasetLoaderError("Image root must be a directory.")
 
-        if direct_images:
-            return directory
+        current = directory
 
-        subdirectories = [
-            item for item in entries if item.is_dir()
-        ]
+        while True:
+            entries = list(current.iterdir())
 
-        # If immediate subfolders contain images, they are
-        # most likely the class folders.
-        class_candidates = []
-
-        for subdirectory in subdirectories:
-            contains_images = any(
-                item.is_file()
+            direct_images = [
+                item for item in entries
+                if item.is_file()
                 and item.suffix.lower() in self.IMAGE_EXTENSIONS
-                for item in subdirectory.rglob("*")
+            ]
+
+            if direct_images:
+                return current
+
+            subdirectories = sorted(
+                item for item in entries if item.is_dir()
             )
 
-            if contains_images:
-                class_candidates.append(subdirectory)
+            if not subdirectories:
+                return current
 
-        if class_candidates:
-            return directory
+            # A folder with direct images is a class folder,
+            # even when it is the only class.
+            direct_image_folders = [
+                folder for folder in subdirectories
+                if self._has_images(folder, recursive=False)
+            ]
 
-        # Handle one extra wrapper folder.
-        if len(subdirectories) == 1:
-            return self._find_image_root(subdirectories[0])
+            if direct_image_folders:
+                return current
 
-        return directory
+            # Detect class folders containing nested images.
+            recursive_candidates = [
+                folder for folder in subdirectories
+                if self._has_images(folder, recursive=True)
+            ]
+
+            if len(recursive_candidates) >= 2:
+                return current
+
+            if len(recursive_candidates) == 1:
+                current = recursive_candidates[0]
+                continue
+
+            return current
+
+    # --------------------------------------------------
+    # IMAGE DATASET
+    # --------------------------------------------------
 
     def load_image_dataset(self, directory):
         directory = self._validate_path(directory)
@@ -304,6 +350,7 @@ class DatasetLoader:
         class_directories = sorted(
             item for item in image_root.iterdir()
             if item.is_dir()
+            and self._has_images(item, recursive=True)
         )
 
         if not class_directories:
@@ -314,9 +361,11 @@ class DatasetLoader:
 
         records = []
         invalid_images = []
+        empty_classes = []
 
         for class_directory in class_directories:
             label = class_directory.name
+            class_valid_count = 0
 
             for image_path in sorted(class_directory.rglob("*")):
                 if (
@@ -345,16 +394,23 @@ class DatasetLoader:
                         "format": str(image_format)
                     })
 
+                    class_valid_count += 1
+
                 except Exception as error:
                     invalid_images.append({
                         "path": str(image_path),
                         "error": str(error)
                     })
 
+            if class_valid_count == 0:
+                empty_classes.append(label)
+
         if not records:
             raise DatasetLoaderError("No valid images found.")
 
-        labels = sorted({record["label"] for record in records})
+        labels = sorted({
+            record["label"] for record in records
+        })
 
         class_counts = {
             label: sum(
@@ -366,14 +422,15 @@ class DatasetLoader:
         return {
             "dataset_type": "image",
             "root_directory": str(image_root.resolve()),
-            "total_images": len(records),
+            "total_images": len(records) + len(invalid_images),
             "valid_images": len(records),
             "invalid_images": len(invalid_images),
             "class_names": labels,
             "num_classes": len(labels),
             "class_counts": class_counts,
             "images": records,
-            "invalid_image_details": invalid_images
+            "invalid_image_details": invalid_images,
+            "empty_classes": empty_classes
         }
 
     # --------------------------------------------------
@@ -396,8 +453,10 @@ class DatasetLoader:
                 )
 
             result = self.load_dataset(extracted, detected)
+
             result["original_zip"] = str(path)
             result["extracted_directory"] = str(extracted.resolve())
+
             return result
 
         if dataset_type == "tabular":
@@ -427,6 +486,7 @@ class DatasetLoader:
         if dataset_type == "image":
             result = self.load_image_dataset(path)
             result["source_path"] = str(path.resolve())
+
             return result
 
         raise DatasetLoaderError(
