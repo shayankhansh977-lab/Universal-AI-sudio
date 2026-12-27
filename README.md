@@ -1,51 +1,112 @@
 # Universal AI Studio
 
-Universal AI Studio is a Python-based platform designed to simplify Machine Learning, Computer Vision, and Deep Learning workflows.
+### One Platform. Multiple AI Engines.
+
+Universal AI Studio is an integrated Python-based AI platform that brings Machine Learning, Computer Vision, and Deep Learning workflows together in one interactive Streamlit application.
+
+It helps users manage the complete AI model development lifecycle, from dataset uploading and preprocessing to model training, evaluation, prediction, and export.
 
 ## AI Engines
 
 ### 1. Machine Learning Engine
-Allows users to upload tabular datasets, analyze data, clean missing values, preprocess features, train multiple ML models, compare performance, evaluate results, and export trained models.
+
+A complete workflow for traditional machine learning with tabular datasets.
+
+**Features:**
+- CSV and Excel dataset upload.
+- Automatic dataset analysis.
+- Missing-value handling and duplicate removal.
+- Data cleaning and preprocessing.
+- Categorical encoding and feature scaling.
+- Exploratory Data Analysis (EDA).
+- Data visualization.
+- Classification and regression.
+- Model training and comparison.
+- Model evaluation and prediction.
+- Model export and downloadable project packages.
 
 ### 2. Computer Vision Engine
-Allows users to work with images and videos using computer vision techniques, including image classification and YOLO-based object detection.
+
+An integrated computer vision workflow for image and video-based tasks.
+
+**Features:**
+- Image and ZIP dataset upload.
+- Dataset analysis and validation.
+- Automatic YOLO annotation.
+- Annotation review and correction.
+- Bounding-box editing, adding, and deletion.
+- Dataset preparation.
+- YOLO model training.
+- Model evaluation.
+- Batch image prediction.
+- Video prediction.
+- Model export and packaging.
 
 ### 3. Deep Learning Engine
-Allows users to build and train neural networks, including CNN models and transfer learning workflows, using PyTorch.
+
+A deep learning workflow built with TensorFlow and Keras.
+
+**Features:**
+- Tabular and image dataset support.
+- Dataset loading and preprocessing.
+- Artificial Neural Networks (ANN).
+- Convolutional Neural Networks (CNN).
+- Transfer Learning.
+- Automated model training.
+- Training callbacks and checkpoints.
+- Model evaluation.
+- Predictions on new data.
+- Model export.
 
 ## Technology Stack
 
-- Python
-- Streamlit
-- Pandas
-- NumPy
-- Scikit-learn
-- Plotly
-- Matplotlib
-- Joblib
-- OpenCV
-- Ultralytics YOLO
-- PyTorch
-- Torchvision
+| Category | Technologies |
+|---|---|
+| Programming | Python |
+| UI | Streamlit |
+| Machine Learning | Scikit-learn |
+| Deep Learning | TensorFlow, Keras |
+| Computer Vision | OpenCV, Ultralytics YOLO |
+| Data Processing | Pandas, NumPy |
+| Visualization | Matplotlib, Seaborn |
+| Image Processing | Pillow |
+| Dataset Support | CSV, Excel, Images, ZIP, Videos |
+
+## Project Structure
+
+- `app.py` - Main Streamlit application.
+- `ml_engine/` - Machine Learning modules.
+- `cv_engine/` - Computer Vision modules.
+- `dl_engine/` - Deep Learning modules.
+- `tests/` - Automated project tests.
+- `requirements.txt` - Project dependencies.
 
 ## Installation Guide
 
-### Step 1: Clone or open the project
+### 1. Clone the repository
 
-Open the Universal AI Studio folder in VS Code.
+```bash
+git clone https://github.com/shayankhansh977-lab/Universal-AI-sudio.git
+```
 
-### Step 2: Create a virtual environment
+### 2. Navigate to the project directory
+
+```bash
+cd Universal-AI-sudio
+```
+
+### 3. Create a virtual environment
 
 ```bash
 python -m venv .venv
 ```
 
-### Step 3: Activate the virtual environment
+### 4. Activate the environment
 
 **Windows PowerShell:**
 
 ```powershell
-.venv\Scripts\Activate.ps1
+.\.venv\Scripts\Activate.ps1
 ```
 
 **Linux/macOS:**
@@ -54,34 +115,50 @@ python -m venv .venv
 source .venv/bin/activate
 ```
 
-### Step 4: Install dependencies
+### 5. Install dependencies
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### Step 5: Run the application
+### 6. Run the application
 
 ```bash
 streamlit run app.py
 ```
 
-## Project Structure
+## Hardware Requirements
 
-- `ml_engine/` - Machine Learning modules
-- `cv_engine/` - Computer Vision modules
-- `dl_engine/` - Deep Learning modules
-- `ui/` - Streamlit user interface
-- `utils/` - Shared utilities
-- `tests/` - Project tests
-- `uploads/` - Uploaded datasets and media
-- `outputs/` - Generated results
-- `saved_models/` - Exported trained models
+- Python-compatible environment.
+- 8 GB RAM recommended as a starting point.
+- Multi-core CPU.
+- Sufficient storage for datasets and trained models.
+- Compatible GPU recommended for accelerated deep learning and computer vision workloads.
+
+Performance depends on dataset size, model architecture, and available hardware resources.
 
 ## Project Status
 
-Currently under development. Features will be implemented and tested incrementally.
+**Core Development and Workflow Testing Completed**
 
-## License
+The Machine Learning, Computer Vision, and Deep Learning engines have been developed and their end-to-end workflows tested, including dataset upload, processing, training, evaluation, prediction, and model export.
 
-For educational and development purposes.
+Deployment and further performance improvements are planned.
+
+## Future Improvements
+
+- Cloud deployment.
+- GPU acceleration.
+- Advanced model optimization.
+- Improved scalability and resource management.
+- Additional automated AI workflows.
+
+## Author
+
+**Shayan Khan**
+
+GitHub: [shayankhansh977-lab](https://github.com/shayankhansh977-lab)
+
+---
+
+**Universal AI Studio — One Platform. Multiple AI Engines.**
