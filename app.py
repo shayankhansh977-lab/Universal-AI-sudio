@@ -29,6 +29,21 @@ from ml_engine.package_exporter import create_project_zip
 from cv_engine.batch_pipeline import CVBatchPipeline
 from cv_engine.workflow_manager import CVWorkflowManager
 from cv_engine.prediction_engine import CVPredictionEngine
+from cv_engine.annotation_review_manager import AnnotationReviewManager
+
+# Deep Learning Engine (TensorFlow / Keras)
+import tensorflow as tf
+from PIL import Image
+from io import BytesIO
+from dl_engine.dataset_loader import DatasetLoader
+from dl_engine.preprocessing import DataPreprocessor
+from dl_engine.ann_model import ANNModelBuilder
+from dl_engine.cnn_trainer import CNNModelBuilder
+from dl_engine.transfer_learning import TransferLearningBuilder
+from dl_engine.trainer import DeepLearningTrainer
+from dl_engine.model_evaluator import ModelEvaluator
+from dl_engine.predictor import DeepLearningPredictor
+from dl_engine.model_exporter import ModelExporter
 
 
 # =====================================================
@@ -770,6 +785,156 @@ def find_result_path(result, keys):
     return None
 
 
+
+def get_cv_annotation_review_manager(data_yaml_path):
+    """Create an annotation review manager from a prepared YOLO data.yaml."""
+    import yaml
+
+    yaml_path = Path(data_yaml_path).resolve()
+    if not yaml_path.is_file():
+        raise FileNotFoundError(f"YOLO data.yaml not found: {yaml_path}")
+
+    with yaml_path.open("r", encoding="utf-8") as file:
+        config = yaml.safe_load(file) or {}
+
+    raw_names = config.get("names", [])
+    if isinstance(raw_names, dict):
+        class_names = [
+            str(raw_names[key])
+            for key in sorted(raw_names, key=lambda value: int(value))
+        ]
+    elif isinstance(raw_names, (list, tuple)):
+        class_names = [str(name) for name in raw_names]
+    else:
+        class_names = []
+
+    dataset_dir = yaml_path.parent
+    review_manager = AnnotationReviewManager(
+        dataset_dir=dataset_dir,
+        class_names=class_names
+    )
+    return review_manager, class_names, dataset_dir
+
+
+def _annotation_value(annotation, key, default=None):
+    """Read an annotation field from dict-like or object-like records."""
+    aliases = {
+        "class_id": ("class_id", "class", "category_id"),
+        "x_center": ("x_center", "x", "xc"),
+        "y_center": ("y_center", "y", "yc"),
+        "width": ("width", "w"),
+        "height": ("height", "h"),
+    }
+    for candidate in aliases.get(key, (key,)):
+        if isinstance(annotation, dict) and candidate in annotation:
+            return annotation[candidate]
+        if hasattr(annotation, candidate):
+            return getattr(annotation, candidate)
+    return default
+
+
+def render_cv_annotation_preview(image_path, annotations, class_names):
+    """Render normalized YOLO bbox annotations over the original image.
+
+    AnnotationManager stores boxes as:
+        {"type": "bbox", "class_id": 0,
+         "coordinates": [x_center, y_center, width, height]}
+    This renderer also accepts legacy records with separate coordinate fields.
+    """
+    from PIL import Image, ImageDraw, ImageFont
+    import math
+
+    with Image.open(image_path) as source:
+        image = source.convert("RGB")
+
+    draw = ImageDraw.Draw(image)
+    image_width, image_height = image.size
+
+    # Scale line/text sizes so boxes remain visible on large and small images.
+    line_width = max(2, int(round(min(image_width, image_height) / 300)))
+    font_size = max(12, int(round(min(image_width, image_height) / 45)))
+    try:
+        font = ImageFont.truetype("arial.ttf", font_size)
+    except (OSError, IOError):
+        try:
+            font = ImageFont.truetype("DejaVuSans.ttf", font_size)
+        except (OSError, IOError):
+            font = ImageFont.load_default()
+
+    for index, annotation in enumerate(annotations or []):
+        try:
+            class_id = int(_annotation_value(annotation, "class_id", 0))
+
+            # AnnotationManager's canonical format stores all four values
+            # inside the normalized YOLO `coordinates` list.
+            coordinates = (
+                annotation.get("coordinates")
+                if isinstance(annotation, dict)
+                else getattr(annotation, "coordinates", None)
+            )
+            if coordinates is not None and len(coordinates) >= 4:
+                x_center, y_center, box_width, box_height = map(float, coordinates[:4])
+            else:
+                x_center = float(_annotation_value(annotation, "x_center", 0.5))
+                y_center = float(_annotation_value(annotation, "y_center", 0.5))
+                box_width = float(_annotation_value(annotation, "width", 0.0))
+                box_height = float(_annotation_value(annotation, "height", 0.0))
+
+            values = (x_center, y_center, box_width, box_height)
+            if not all(math.isfinite(value) for value in values):
+                continue
+            if box_width <= 0 or box_height <= 0:
+                continue
+
+            # YOLO coordinates are normalized to the original image dimensions.
+            x1 = int(round((x_center - box_width / 2) * image_width))
+            y1 = int(round((y_center - box_height / 2) * image_height))
+            x2 = int(round((x_center + box_width / 2) * image_width))
+            y2 = int(round((y_center + box_height / 2) * image_height))
+
+            x1 = max(0, min(image_width - 1, x1))
+            y1 = max(0, min(image_height - 1, y1))
+            x2 = max(0, min(image_width - 1, x2))
+            y2 = max(0, min(image_height - 1, y2))
+            if x2 <= x1 or y2 <= y1:
+                continue
+
+            class_label = (
+                str(class_names[class_id])
+                if 0 <= class_id < len(class_names)
+                else f"class_{class_id}"
+            )
+            label = f"{class_label} #{index + 1}"
+            color = (40, 235, 170)
+
+            # Draw a thick outline with a dark underlay for contrast.
+            draw.rectangle((x1, y1, x2, y2), outline=(0, 0, 0), width=line_width + 2)
+            draw.rectangle((x1, y1, x2, y2), outline=color, width=line_width)
+
+            # Draw a filled label background so class names remain readable.
+            text_box = draw.textbbox((0, 0), label, font=font)
+            text_width = text_box[2] - text_box[0]
+            text_height = text_box[3] - text_box[1]
+            label_top = max(0, y1 - text_height - 8)
+            label_bottom = label_top + text_height + 6
+            label_right = min(image_width - 1, x1 + text_width + 10)
+            draw.rectangle(
+                (x1, label_top, label_right, label_bottom),
+                fill=color
+            )
+            draw.text(
+                (x1 + 5, label_top + 3),
+                label,
+                fill=(10, 20, 25),
+                font=font
+            )
+        except (TypeError, ValueError, OverflowError, AttributeError, IndexError):
+            # Skip malformed annotations without breaking the review screen.
+            continue
+
+    return image
+
+
 def find_file_recursively(directory, filename):
     directory = Path(directory)
 
@@ -1022,7 +1187,7 @@ if page == "Dashboard":
             "🧠",
             "Deep Learning",
             "Build neural networks, train CNN models and use transfer learning.",
-            "COMING IN NEXT DEVELOPMENT STAGE"
+            "ENGINE AVAILABLE"
         )
     ]
 
@@ -1051,7 +1216,7 @@ if page == "Dashboard":
         <div class="metric-note">
             Machine Learning training and Computer Vision dataset preparation,
             training, evaluation, export and prediction workflows are available.
-            Deep Learning is under development.
+            Deep Learning Engine is now available with ANN, CNN, transfer learning, evaluation, prediction and export workflows.
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -1730,6 +1895,8 @@ elif page == "Computer Vision":
     )
 
     manager = get_cv_workflow_manager()
+    cv_review_gate_satisfied = False
+    cv_review_summary = None
 
     # -------------------------------------------------
     # 01 RAW DATASET UPLOAD
@@ -1928,6 +2095,295 @@ elif page == "Computer Vision":
             )
 
     # -------------------------------------------------
+    # 02B ANNOTATION REVIEW AND CORRECTION
+    # -------------------------------------------------
+
+    st.divider()
+    st.subheader("02B · Annotation Review and Correction")
+    st.caption(
+        "Inspect generated boxes, correct class IDs and coordinates, add or delete "
+        "boxes, and save reviewed YOLO labels before training."
+    )
+
+    review_yaml_path = None
+    if st.session_state.cv_dataset_result:
+        review_yaml_path = st.session_state.cv_dataset_result.get("data_yaml")
+    if not review_yaml_path:
+        review_yaml_path = manager.get_status().get("data_yaml")
+
+    if (
+        prepared_signature_matches
+        and review_yaml_path
+        and Path(review_yaml_path).is_file()
+    ):
+        try:
+            review_manager, review_class_names, review_dataset_dir = (
+                get_cv_annotation_review_manager(review_yaml_path)
+            )
+            cv_review_summary = review_manager.get_review_summary()
+
+            summary_cols = st.columns(4)
+            with summary_cols[0]:
+                st.metric("Images", cv_review_summary["total_images"])
+            with summary_cols[1]:
+                st.metric("Reviewed", cv_review_summary["reviewed_images"])
+            with summary_cols[2]:
+                st.metric("Remaining", cv_review_summary["unreviewed_images"])
+            with summary_cols[3]:
+                st.metric(
+                    "Review Progress",
+                    f"{cv_review_summary['completion_percentage']:.1f}%"
+                )
+
+            st.progress(
+                min(1.0, max(0.0, cv_review_summary["completion_percentage"] / 100))
+            )
+
+            review_split = st.selectbox(
+                "Dataset Split to Review",
+                ["train", "val", "test"],
+                key="cv_review_split"
+            )
+            review_images = review_manager.list_images(split=review_split)
+
+            if not review_images:
+                st.info(f"No images found in the {review_split} split.")
+            else:
+                image_paths = [item["image_path"] for item in review_images]
+                selected_review_image = st.selectbox(
+                    "Select Image",
+                    image_paths,
+                    format_func=lambda value: Path(value).relative_to(
+                        review_dataset_dir
+                    ).as_posix(),
+                    key="cv_review_image_selector"
+                )
+
+                loaded_review = review_manager.load_image(selected_review_image)
+                current_annotations = loaded_review["annotations"]
+                image_col, details_col = st.columns([1.35, 1])
+
+                with image_col:
+                    st.image(
+                        render_cv_annotation_preview(
+                            selected_review_image,
+                            current_annotations,
+                            review_class_names
+                        ),
+                        caption=Path(selected_review_image).name,
+                        use_container_width=True
+                    )
+
+                with details_col:
+                    st.metric("Bounding Boxes", len(current_annotations))
+                    st.caption(
+                        "Coordinates use normalized YOLO values from 0.0 to 1.0."
+                    )
+                    if loaded_review["reviewed"]:
+                        st.success("This image has been reviewed.")
+                    else:
+                        st.warning("This image still needs review.")
+
+                    if st.button(
+                        "Mark Image Reviewed",
+                        key="cv_mark_image_reviewed",
+                        use_container_width=True
+                    ):
+                        review_manager.mark_reviewed(selected_review_image, True)
+                        st.success("Image marked as reviewed.")
+                        st.rerun()
+
+                if current_annotations:
+                    st.markdown("**Existing Bounding Boxes**")
+                    for annotation_index, annotation in enumerate(current_annotations):
+                        default_class = int(
+                            _annotation_value(annotation, "class_id", 0)
+                        )
+                        default_x = float(_annotation_value(annotation, "x_center", 0.5))
+                        default_y = float(_annotation_value(annotation, "y_center", 0.5))
+                        default_w = float(_annotation_value(annotation, "width", 0.1))
+                        default_h = float(_annotation_value(annotation, "height", 0.1))
+
+                        class_options = list(range(max(1, len(review_class_names))))
+                        if default_class not in class_options:
+                            class_options.append(default_class)
+                        class_options = sorted(set(class_options))
+
+                        with st.expander(
+                            f"Box {annotation_index + 1} · "
+                            + (
+                                review_class_names[default_class]
+                                if 0 <= default_class < len(review_class_names)
+                                else f"Class {default_class}"
+                            ),
+                            expanded=False
+                        ):
+                            with st.form(
+                                f"cv_review_edit_form_{review_split}_{annotation_index}"
+                            ):
+                                edit_cols = st.columns(5)
+                                with edit_cols[0]:
+                                    edited_class = st.selectbox(
+                                        "Class ID",
+                                        class_options,
+                                        index=class_options.index(default_class),
+                                        format_func=lambda value: (
+                                            f"{value} · {review_class_names[value]}"
+                                            if 0 <= value < len(review_class_names)
+                                            else f"{value} · Unknown"
+                                        ),
+                                        key=f"cv_review_class_{review_split}_{annotation_index}"
+                                    )
+                                with edit_cols[1]:
+                                    edited_x = st.number_input(
+                                        "X Center", 0.0, 1.0, min(1.0, max(0.0, default_x)),
+                                        0.01, key=f"cv_review_x_{review_split}_{annotation_index}"
+                                    )
+                                with edit_cols[2]:
+                                    edited_y = st.number_input(
+                                        "Y Center", 0.0, 1.0, min(1.0, max(0.0, default_y)),
+                                        0.01, key=f"cv_review_y_{review_split}_{annotation_index}"
+                                    )
+                                with edit_cols[3]:
+                                    edited_w = st.number_input(
+                                        "Width", 0.001, 1.0, min(1.0, max(0.001, default_w)),
+                                        0.01, key=f"cv_review_w_{review_split}_{annotation_index}"
+                                    )
+                                with edit_cols[4]:
+                                    edited_h = st.number_input(
+                                        "Height", 0.001, 1.0, min(1.0, max(0.001, default_h)),
+                                        0.01, key=f"cv_review_h_{review_split}_{annotation_index}"
+                                    )
+
+                                save_box = st.form_submit_button(
+                                    "Save Box Changes",
+                                    use_container_width=True
+                                )
+
+                            if save_box:
+                                try:
+                                    review_manager.update_annotation(
+                                        annotation_index,
+                                        class_id=int(edited_class),
+                                        x_center=float(edited_x),
+                                        y_center=float(edited_y),
+                                        width=float(edited_w),
+                                        height=float(edited_h)
+                                    )
+                                    review_manager.save_annotations(mark_reviewed=True)
+                                    st.session_state.cv_training_result = None
+                                    st.session_state.cv_evaluation_result = None
+                                    st.session_state.cv_export_result = None
+                                    st.session_state.cv_package_result = None
+                                    st.success("Bounding box updated and saved.")
+                                    st.rerun()
+                                except Exception as error:
+                                    st.error(f"Could not update box: {error}")
+
+                            if st.button(
+                                "Delete This Box",
+                                key=f"cv_review_delete_{review_split}_{annotation_index}",
+                                use_container_width=True
+                            ):
+                                try:
+                                    review_manager.delete_annotation(annotation_index)
+                                    review_manager.save_annotations(mark_reviewed=True)
+                                    st.session_state.cv_training_result = None
+                                    st.session_state.cv_evaluation_result = None
+                                    st.session_state.cv_export_result = None
+                                    st.session_state.cv_package_result = None
+                                    st.success("Bounding box deleted and labels saved.")
+                                    st.rerun()
+                                except Exception as error:
+                                    st.error(f"Could not delete box: {error}")
+                else:
+                    st.info("No boxes are currently saved for this image. You can add one below.")
+
+                with st.expander("＋ Add a Bounding Box", expanded=not bool(current_annotations)):
+                    if not review_class_names:
+                        st.warning("Class names were not found in data.yaml; add boxes after checking the dataset configuration.")
+                    else:
+                        with st.form(f"cv_review_add_form_{review_split}"):
+                            add_cols = st.columns(5)
+                            with add_cols[0]:
+                                add_class = st.selectbox(
+                                    "Class",
+                                    list(range(len(review_class_names))),
+                                    format_func=lambda value: f"{value} · {review_class_names[value]}",
+                                    key=f"cv_review_add_class_{review_split}"
+                                )
+                            with add_cols[1]:
+                                add_x = st.number_input(
+                                    "X Center", 0.0, 1.0, 0.5, 0.01,
+                                    key=f"cv_review_add_x_{review_split}"
+                                )
+                            with add_cols[2]:
+                                add_y = st.number_input(
+                                    "Y Center", 0.0, 1.0, 0.5, 0.01,
+                                    key=f"cv_review_add_y_{review_split}"
+                                )
+                            with add_cols[3]:
+                                add_w = st.number_input(
+                                    "Width", 0.001, 1.0, 0.2, 0.01,
+                                    key=f"cv_review_add_w_{review_split}"
+                                )
+                            with add_cols[4]:
+                                add_h = st.number_input(
+                                    "Height", 0.001, 1.0, 0.2, 0.01,
+                                    key=f"cv_review_add_h_{review_split}"
+                                )
+
+                            add_box = st.form_submit_button(
+                                "Add Box and Save Labels",
+                                use_container_width=True
+                            )
+
+                        if add_box:
+                            try:
+                                review_manager.add_bbox(
+                                    int(add_class),
+                                    float(add_x),
+                                    float(add_y),
+                                    float(add_w),
+                                    float(add_h)
+                                )
+                                review_manager.save_annotations(mark_reviewed=True)
+                                st.session_state.cv_training_result = None
+                                st.session_state.cv_evaluation_result = None
+                                st.session_state.cv_export_result = None
+                                st.session_state.cv_package_result = None
+                                st.success("New bounding box added and saved.")
+                                st.rerun()
+                            except Exception as error:
+                                st.error(f"Could not add box: {error}")
+
+            cv_review_summary = review_manager.get_review_summary()
+            cv_review_gate_satisfied = bool(cv_review_summary["complete"])
+            st.caption(
+                f"Review state file: {cv_review_summary['state_path']}"
+            )
+
+            if not cv_review_summary["complete"]:
+                st.warning(
+                    f"Review {cv_review_summary['unreviewed_images']} remaining image(s) "
+                    "before training, or explicitly allow training with unreviewed labels below."
+                )
+                allow_unreviewed = st.checkbox(
+                    "Allow training without reviewing every image (not recommended)",
+                    value=False,
+                    key="cv_allow_unreviewed_training"
+                )
+                cv_review_gate_satisfied = bool(allow_unreviewed)
+            else:
+                st.success("All dataset images have been reviewed. Training is unlocked.")
+
+        except Exception as review_error:
+            st.error(f"Annotation review could not be loaded: {review_error}")
+            cv_review_gate_satisfied = False
+    else:
+        st.info("Prepare the dataset with the current settings to enable annotation review.")
+
+    # -------------------------------------------------
     # 03 MODEL TRAINING
     # -------------------------------------------------
 
@@ -1981,6 +2437,12 @@ elif page == "Computer Vision":
         and Path(current_yaml).exists()
     )
 
+    if dataset_ready and not cv_review_gate_satisfied:
+        st.warning(
+            "Training is locked until every image is reviewed. You can enable the "
+            "explicit override in Annotation Review if you accept the risk."
+        )
+
     if not dataset_ready and st.session_state.cv_dataset_result:
         st.warning(
             "The current dataset is not ready for training. "
@@ -1990,7 +2452,7 @@ elif page == "Computer Vision":
     if st.button(
         "🚀 Start YOLO Training",
         key="cv_start_training",
-        disabled=not dataset_ready,
+        disabled=not (dataset_ready and cv_review_gate_satisfied),
         use_container_width=True
     ):
         try:
@@ -2663,15 +3125,601 @@ elif page == "Computer Vision":
 
 
 # =====================================================
-# 10. DEEP LEARNING
+# 10. DEEP LEARNING ENGINE
 # =====================================================
 
 elif page == "Deep Learning":
     st.title("🧠 Deep Learning Engine")
-    st.write("Build and train neural networks.")
-    st.info(
-        "The Deep Learning Engine will be added in the next development stage."
+    st.caption(
+        "Prepare tabular or image datasets, build ANN/CNN models, "
+        "train with TensorFlow/Keras, evaluate, predict and export."
     )
+
+    # Persistent DL workspace state. These keys are isolated from ML/CV.
+    _dl_defaults = {
+        "dl_loaded": None,
+        "dl_prepared": None,
+        "dl_model": None,
+        "dl_training_result": None,
+        "dl_evaluation": None,
+        "dl_model_type": None,
+        "dl_task_type": None,
+        "dl_class_names": None,
+        "dl_image_size": (128, 128),
+        "dl_export_result": None,
+        "dl_upload_signature": None,
+    }
+    for _key, _value in _dl_defaults.items():
+        if _key not in st.session_state:
+            st.session_state[_key] = _value
+
+    dl_workspace = Path("outputs/deep_learning")
+    dl_workspace.mkdir(parents=True, exist_ok=True)
+    dl_upload_dir = Path("uploads/deep_learning")
+    dl_upload_dir.mkdir(parents=True, exist_ok=True)
+
+    def _dl_task_name(task, class_count=None):
+        if task == "regression":
+            return "regression"
+        if class_count == 2:
+            return "binary_classification"
+        return "multiclass_classification"
+
+    def _dl_json_safe(value):
+        if isinstance(value, dict):
+            return {str(k): _dl_json_safe(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [_dl_json_safe(v) for v in value]
+        if isinstance(value, (np.integer,)):
+            return int(value)
+        if isinstance(value, (np.floating,)):
+            return float(value)
+        if isinstance(value, np.ndarray):
+            return value.tolist()
+        if isinstance(value, Path):
+            return str(value)
+        return value
+
+    st.markdown("### 01 · Upload Dataset")
+    st.write(
+        "Tabular datasets: CSV / XLSX / XLS. Image datasets: ZIP containing "
+        "one folder per class (for example `cats/` and `dogs/`)."
+    )
+
+    dl_uploaded = st.file_uploader(
+        "Upload a tabular file or image dataset ZIP",
+        type=["csv", "xlsx", "xls", "zip"],
+        key="dl_dataset_uploader",
+    )
+
+    load_col1, load_col2 = st.columns([1, 3])
+    with load_col1:
+        load_dl_clicked = st.button(
+            "Load & Analyze Dataset",
+            key="dl_load_dataset",
+            use_container_width=True,
+            disabled=dl_uploaded is None,
+        )
+    with load_col2:
+        st.caption(
+            "For image classification, keep images inside class-named folders. "
+            "ZIP extraction is validated by the dataset loader."
+        )
+
+    if load_dl_clicked and dl_uploaded is not None:
+        try:
+            suffix = Path(dl_uploaded.name).suffix.lower()
+            safe_name = f"{uuid.uuid4().hex}_{Path(dl_uploaded.name).name}"
+            saved_path = dl_upload_dir / safe_name
+            saved_path.write_bytes(dl_uploaded.getvalue())
+
+            loader = DatasetLoader(workspace_dir=str(dl_upload_dir / "extracted"))
+            with st.spinner("Loading and analyzing dataset..."):
+                loaded = loader.load_dataset(str(saved_path), dataset_type="auto")
+
+            st.session_state.dl_loaded = loaded
+            st.session_state.dl_prepared = None
+            st.session_state.dl_model = None
+            st.session_state.dl_training_result = None
+            st.session_state.dl_evaluation = None
+            st.session_state.dl_model_type = None
+            st.session_state.dl_task_type = None
+            st.session_state.dl_class_names = None
+            st.session_state.dl_export_result = None
+            st.session_state.dl_upload_signature = safe_name
+            st.success("Dataset loaded and analyzed successfully.")
+        except Exception as error:
+            st.error(f"Dataset loading failed: {error}")
+
+    loaded = st.session_state.dl_loaded
+    if loaded:
+        st.divider()
+        st.markdown("### 02 · Dataset Overview")
+        dataset_type = loaded.get("dataset_type")
+
+        if dataset_type == "tabular":
+            dataframe = loaded["dataframe"]
+            analysis = loaded.get("analysis", {})
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Rows", f"{len(dataframe):,}")
+            m2.metric("Columns", f"{len(dataframe.columns):,}")
+            m3.metric("Missing Values", f"{int(dataframe.isna().sum().sum()):,}")
+            m4.metric("Duplicate Rows", f"{int(dataframe.duplicated().sum()):,}")
+            st.dataframe(dataframe.head(20), use_container_width=True, hide_index=True)
+            with st.expander("Column analysis"):
+                st.dataframe(
+                    pd.DataFrame(analysis.get("columns_details", [])),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+            st.divider()
+            st.markdown("### 03 · Preprocessing")
+            prep_col1, prep_col2, prep_col3 = st.columns(3)
+            with prep_col1:
+                target_column = st.selectbox(
+                    "Target Column",
+                    options=list(dataframe.columns),
+                    key="dl_target_column",
+                )
+                requested_task = st.selectbox(
+                    "Problem Type",
+                    ["auto", "classification", "regression"],
+                    key="dl_tabular_task",
+                )
+            with prep_col2:
+                test_size = st.slider(
+                    "Test Split", 0.10, 0.30, 0.20, 0.05,
+                    key="dl_tabular_test_size",
+                )
+                validation_size = st.slider(
+                    "Validation Split", 0.05, 0.25, 0.10, 0.05,
+                    key="dl_tabular_val_size",
+                )
+            with prep_col3:
+                scaling = st.checkbox("Scale numeric features", True, key="dl_scaling")
+                st.caption("Categorical features are one-hot encoded. Target labels are encoded separately.")
+
+            if st.button("⚙️ Prepare Tabular Data", key="dl_prepare_tabular", use_container_width=True):
+                try:
+                    preprocessor = DataPreprocessor()
+                    with st.spinner("Cleaning, splitting and preprocessing data..."):
+                        prepared = preprocessor.prepare_tabular(
+                            dataframe=dataframe,
+                            target_column=target_column,
+                            task_type=requested_task,
+                            test_size=float(test_size),
+                            validation_size=float(validation_size),
+                            scaling=bool(scaling),
+                            encoding="onehot",
+                        )
+                    st.session_state.dl_prepared = prepared
+                    st.session_state.dl_model = None
+                    st.session_state.dl_training_result = None
+                    st.session_state.dl_evaluation = None
+                    st.session_state.dl_model_type = "ann"
+                    st.session_state.dl_task_type = _dl_task_name(
+                        prepared["task_type"],
+                        len(prepared.get("classes") or []),
+                    )
+                    st.session_state.dl_class_names = prepared.get("classes")
+                    st.session_state.dl_export_result = None
+                    st.success("Tabular data prepared. Preprocessing was fitted on training data only.")
+                except Exception as error:
+                    st.error(f"Preprocessing failed: {error}")
+
+        elif dataset_type == "image":
+            image_count = loaded.get("total_images", 0)
+            class_names = loaded.get("class_names", [])
+            counts = loaded.get("class_counts", {})
+            a, b, c = st.columns(3)
+            a.metric("Valid Images", f"{image_count:,}")
+            b.metric("Classes", len(class_names))
+            c.metric("Invalid Images", loaded.get("invalid_images", 0))
+            st.dataframe(
+                pd.DataFrame([{"Class": k, "Images": v} for k, v in counts.items()]),
+                use_container_width=True,
+                hide_index=True,
+            )
+            if loaded.get("invalid_image_details"):
+                with st.expander("Invalid image details"):
+                    st.dataframe(pd.DataFrame(loaded["invalid_image_details"]), use_container_width=True)
+
+            st.divider()
+            st.markdown("### 03 · Image Preprocessing")
+            img_col1, img_col2, img_col3 = st.columns(3)
+            with img_col1:
+                image_size = st.selectbox("Image Size", [64, 96, 128, 160, 192, 224], index=2, key="dl_image_size_select")
+            with img_col2:
+                image_batch = st.selectbox("Batch Size (CPU/RAM friendly)", [2, 4, 8, 16], index=2, key="dl_image_batch")
+            with img_col3:
+                augment = st.checkbox("Training augmentation", True, key="dl_image_augment")
+            if st.button("⚙️ Prepare Image Data", key="dl_prepare_images", use_container_width=True):
+                try:
+                    preprocessor = DataPreprocessor()
+                    with st.spinner("Preparing lazy image pipelines and train/validation/test splits..."):
+                        prepared = preprocessor.prepare_image_datasets(
+                            image_data=loaded,
+                            image_size=(int(image_size), int(image_size)),
+                            batch_size=int(image_batch),
+                            test_size=0.15,
+                            validation_size=0.15,
+                            augment=bool(augment),
+                            parallel_calls=2,
+                        )
+                    st.session_state.dl_prepared = prepared
+                    st.session_state.dl_model = None
+                    st.session_state.dl_training_result = None
+                    st.session_state.dl_evaluation = None
+                    st.session_state.dl_model_type = "cnn"
+                    st.session_state.dl_task_type = _dl_task_name("classification", len(prepared["class_names"]))
+                    st.session_state.dl_class_names = prepared["class_names"]
+                    st.session_state.dl_image_size = tuple(prepared["image_size"])
+                    st.session_state.dl_export_result = None
+                    st.success("Image data prepared successfully.")
+                except Exception as error:
+                    st.error(f"Image preprocessing failed: {error}")
+        else:
+            st.warning(f"This dataset type is not supported by the DL dashboard: {dataset_type}")
+
+    prepared = st.session_state.dl_prepared
+    if prepared:
+        st.divider()
+        st.markdown("### 04 · Prepared Dataset")
+        report = prepared.get("report", {})
+        st.json(_dl_json_safe(report))
+
+        st.divider()
+        st.markdown("### 05 · Model Configuration & Training")
+        model_type = st.session_state.dl_model_type
+        task_type = st.session_state.dl_task_type
+        is_tabular = model_type == "ann"
+
+        if is_tabular:
+            st.info("ANN selected for tabular data.")
+        else:
+            model_choice = st.radio(
+                "Image Model Architecture",
+                ["CNN", "Transfer Learning"],
+                horizontal=True,
+                key="dl_image_model_choice",
+            )
+            model_type = "cnn" if model_choice == "CNN" else "transfer_learning"
+
+        cfg1, cfg2, cfg3, cfg4 = st.columns(4)
+        with cfg1:
+            epochs = st.slider("Maximum Epochs", 1, 100, 20, key="dl_epochs")
+        with cfg2:
+            batch_size = st.selectbox("Training Batch Size", [2, 4, 8, 16, 32], index=2, key="dl_train_batch")
+        with cfg3:
+            learning_rate = st.select_slider(
+                "Learning Rate",
+                options=[0.0001, 0.0003, 0.001, 0.003, 0.01],
+                value=0.001,
+                format_func=lambda x: f"{x:g}",
+                key="dl_learning_rate",
+            )
+        with cfg4:
+            dropout = st.slider("Dropout", 0.0, 0.6, 0.2, 0.05, key="dl_dropout")
+
+        if not is_tabular and model_type == "transfer_learning":
+            arch = st.selectbox("Pretrained Architecture", ["MobileNetV2", "EfficientNetB0", "ResNet50"], key="dl_transfer_arch")
+            use_imagenet = st.checkbox("Use ImageNet pretrained weights (requires initial download)", True, key="dl_imagenet_weights")
+        else:
+            arch = None
+            use_imagenet = False
+
+        if is_tabular:
+            st.caption("The ANN architecture is selected automatically from the prepared feature count. Training uses early stopping and best-checkpoint saving.")
+        else:
+            st.caption("For an 8 GB CPU-only computer, start with 128×128 images and batch size 4–8. Transfer learning may take longer on CPU.")
+
+        if st.button("🚀 Train Deep Learning Model", key="dl_start_training", use_container_width=True):
+            try:
+                progress = st.progress(0.0, text="Building model...")
+                status = st.empty()
+                history_placeholder = st.empty()
+                checkpoint = dl_workspace / f"best_model_{uuid.uuid4().hex}.keras"
+
+                class StreamlitEpochCallback(tf.keras.callbacks.Callback):
+                    def on_epoch_end(self, epoch, logs=None):
+                        logs = logs or {}
+                        pct = min((epoch + 1) / int(epochs), 1.0)
+                        progress.progress(pct, text=f"Epoch {epoch + 1}/{epochs} completed")
+                        metric_text = " · ".join(
+                            f"{key}: {float(value):.4f}"
+                            for key, value in logs.items()
+                            if isinstance(value, (int, float, np.number))
+                        )
+                        status.write(metric_text or f"Epoch {epoch + 1} completed")
+
+                if is_tabular:
+                    X_train = prepared["X_train"]
+                    y_train = prepared["y_train"]
+                    num_classes = len(prepared.get("classes") or [])
+                    input_dim = int(X_train.shape[1])
+                    config = {
+                        "dropout": float(dropout),
+                        "optimizer": "adam",
+                        "learning_rate": float(learning_rate),
+                    }
+                    model = ANNModelBuilder.build_model(
+                        input_dim=input_dim,
+                        task_type=task_type,
+                        num_classes=(num_classes if task_type != "regression" else None),
+                        sample_count=int(len(X_train)),
+                        config=config,
+                    )
+                    train_data = X_train
+                    train_labels = y_train
+                    validation_data = (prepared["X_validation"], prepared["y_validation"])
+                    train_batch = int(batch_size)
+                else:
+                    image_size_pair = tuple(prepared["image_size"])
+                    num_classes = int(prepared["num_classes"])
+                    config = {
+                        "dropout": float(dropout),
+                        "optimizer": "adam",
+                        "learning_rate": float(learning_rate),
+                    }
+                    if model_type == "cnn":
+                        model = CNNModelBuilder.build_model(
+                            image_size=image_size_pair,
+                            channels=3,
+                            task_type=task_type,
+                            num_classes=num_classes,
+                            sample_count=int(report.get("train_images", 0)),
+                            config=config,
+                        )
+                    else:
+                        model = TransferLearningBuilder.build_model(
+                            architecture=arch,
+                            image_size=image_size_pair,
+                            channels=3,
+                            task_type=task_type,
+                            num_classes=num_classes,
+                            weights=("imagenet" if use_imagenet else None),
+                            freeze_base=True,
+                            fine_tune=False,
+                            config=config,
+                        )
+                    train_data = prepared["train_dataset"]
+                    train_labels = None
+                    validation_data = prepared["validation_dataset"]
+                    train_batch = int(batch_size)
+
+                trainer = DeepLearningTrainer(
+                    default_epochs=int(epochs),
+                    default_batch_size=int(train_batch),
+                    early_stopping_patience=5,
+                    reduce_lr_patience=2,
+                    verbose=0,
+                )
+                with st.spinner("Training model on CPU. Please keep this tab open..."):
+                    training_result = trainer.train(
+                        model=model,
+                        train_data=train_data,
+                        train_labels=train_labels,
+                        validation_data=validation_data,
+                        epochs=int(epochs),
+                        batch_size=int(train_batch),
+                        checkpoint_path=str(checkpoint),
+                        early_stopping=True,
+                        reduce_lr=True,
+                        save_best_model=True,
+                        callbacks=[StreamlitEpochCallback()],
+                        verbose=0,
+                    )
+
+                progress.progress(1.0, text="Training completed")
+                st.session_state.dl_model = training_result.model
+                st.session_state.dl_training_result = training_result
+                st.session_state.dl_evaluation = None
+                st.session_state.dl_export_result = None
+                st.session_state.dl_model_type = model_type
+                st.success(
+                    f"Training completed: {training_result.epochs_completed} epoch(s) "
+                    f"in {training_result.training_time_seconds:.1f} seconds."
+                )
+                if training_result.history:
+                    history_df = pd.DataFrame(training_result.history)
+                    history_df.index = np.arange(1, len(history_df) + 1)
+                    history_df.index.name = "Epoch"
+                    st.line_chart(history_df)
+                st.json(_dl_json_safe(training_result.to_dict()))
+            except Exception as error:
+                st.error(f"Training failed: {error}")
+                st.exception(error)
+
+    trained_model = st.session_state.dl_model
+    if trained_model is not None and prepared:
+        st.divider()
+        st.markdown("### 06 · Model Evaluation")
+        st.caption("Evaluation uses the held-out test split, not the training data.")
+        if st.button("📊 Evaluate on Test Dataset", key="dl_evaluate_model", use_container_width=True):
+            try:
+                evaluator = ModelEvaluator(batch_size=8, verbose=0)
+                with st.spinner("Evaluating model on test data..."):
+                    if st.session_state.dl_model_type == "ann":
+                        X_test = prepared["X_test"]
+                        y_test = prepared["y_test"]
+                    else:
+                        test_dataset = prepared["test_dataset"]
+                        y_test = np.concatenate([labels.numpy() for _, labels in test_dataset], axis=0)
+                        X_test = test_dataset
+                    evaluation = evaluator.evaluate(
+                        model=trained_model,
+                        X_test=X_test,
+                        y_test=y_test,
+                        task_type=task_type,
+                        class_names=st.session_state.dl_class_names,
+                        batch_size=8,
+                    )
+                st.session_state.dl_evaluation = evaluation
+                st.success("Test evaluation completed.")
+            except Exception as error:
+                st.error(f"Evaluation failed: {error}")
+                st.exception(error)
+
+        if st.session_state.dl_evaluation:
+            evaluation = st.session_state.dl_evaluation
+            metrics = evaluation.get("metrics", evaluation)
+            metric_items = [
+                (key, value) for key, value in metrics.items()
+                if isinstance(value, (int, float)) and key not in {"evaluation_time_seconds"}
+            ]
+            if metric_items:
+                cols = st.columns(min(4, len(metric_items)))
+                for col, (name, value) in zip(cols, metric_items[:4]):
+                    with col:
+                        st.metric(name.replace("_", " ").title(), f"{value:.4f}")
+            with st.expander("Full evaluation report", expanded=True):
+                st.json(_dl_json_safe(evaluation))
+            report_bytes = json.dumps(_dl_json_safe(evaluation), indent=2).encode("utf-8")
+            st.download_button(
+                "⬇ Download Evaluation Report",
+                data=report_bytes,
+                file_name="deep_learning_evaluation.json",
+                mime="application/json",
+                key="dl_download_evaluation",
+            )
+
+        st.divider()
+        st.markdown("### 07 · Prediction")
+        model_kind = st.session_state.dl_model_type
+        if model_kind == "ann":
+            prediction_file = st.file_uploader(
+                "Upload new CSV / Excel data for prediction",
+                type=["csv", "xlsx", "xls"],
+                key="dl_prediction_tabular_file",
+            )
+            if prediction_file is not None and st.button("Run Tabular Prediction", key="dl_run_tabular_prediction"):
+                try:
+                    pred_path = dl_upload_dir / f"predict_{uuid.uuid4().hex}_{Path(prediction_file.name).name}"
+                    pred_path.write_bytes(prediction_file.getvalue())
+                    pred_df = DatasetLoader(workspace_dir=str(dl_upload_dir)).load_tabular(pred_path)
+                    predictor = DeepLearningPredictor(
+                        model=trained_model,
+                        task_type=task_type,
+                        model_type="tabular",
+                        preprocessor=prepared["preprocessor"],
+                        target_encoder=prepared.get("target_encoder"),
+                        feature_columns=prepared["feature_columns"],
+                        class_names=prepared.get("classes"),
+                        batch_size=8,
+                    )
+                    result = predictor.predict_tabular(pred_df)
+                    result_df = pd.DataFrame(result)
+                    st.dataframe(result_df, use_container_width=True, hide_index=True)
+                    st.download_button(
+                        "⬇ Download Predictions CSV",
+                        data=result_df.to_csv(index=False).encode("utf-8"),
+                        file_name="deep_learning_predictions.csv",
+                        mime="text/csv",
+                        key="dl_download_tabular_predictions",
+                    )
+                except Exception as error:
+                    st.error(f"Prediction failed: {error}")
+                    st.exception(error)
+        else:
+            prediction_images = st.file_uploader(
+                "Upload one or more images for prediction",
+                type=["jpg", "jpeg", "png", "bmp", "webp", "tif", "tiff"],
+                accept_multiple_files=True,
+                key="dl_prediction_images",
+            )
+            if prediction_images and st.button("Run Image Prediction", key="dl_run_image_prediction"):
+                try:
+                    pil_images = []
+                    image_names = []
+                    for uploaded_image in prediction_images:
+                        pil_images.append(Image.open(BytesIO(uploaded_image.getvalue())).convert("RGB"))
+                        image_names.append(uploaded_image.name)
+                    predictor = DeepLearningPredictor(
+                        model=trained_model,
+                        task_type=task_type,
+                        model_type="image",
+                        class_names=st.session_state.dl_class_names,
+                        image_size=st.session_state.dl_image_size,
+                        batch_size=4,
+                    )
+                    prediction = predictor.predict_images(pil_images)
+                    st.json(_dl_json_safe(prediction))
+                    rows = []
+                    pred_values = prediction.get("predictions", []) if isinstance(prediction, dict) else []
+                    confidence_values = prediction.get("confidence", []) if isinstance(prediction, dict) else []
+                    for i, name in enumerate(image_names):
+                        rows.append({
+                            "Image": name,
+                            "Prediction": pred_values[i] if i < len(pred_values) else "",
+                            "Confidence": confidence_values[i] if i < len(confidence_values) else None,
+                        })
+                    if rows:
+                        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+                except Exception as error:
+                    st.error(f"Image prediction failed: {error}")
+                    st.exception(error)
+
+        st.divider()
+        st.markdown("### 08 · Export Model")
+        export_name = st.text_input("Model / Project Name", value="Universal_AI_Studio_Model", key="dl_export_name")
+        create_zip = st.checkbox("Create downloadable deployment ZIP", True, key="dl_create_zip")
+        if st.button("📦 Export Trained Model", key="dl_export_model", use_container_width=True):
+            try:
+                export_dir = dl_workspace / f"export_{uuid.uuid4().hex}"
+                exporter = ModelExporter(output_dir=str(export_dir))
+                is_ann = st.session_state.dl_model_type == "ann"
+                export_result = exporter.export(
+                    model=trained_model,
+                    task_type=task_type,
+                    model_type=("tabular" if is_ann else "image"),
+                    preprocessor=(prepared.get("preprocessor") if is_ann else None),
+                    target_encoder=(prepared.get("target_encoder") if is_ann else None),
+                    feature_columns=(prepared.get("feature_columns") if is_ann else None),
+                    class_names=st.session_state.dl_class_names,
+                    image_size=(224 if is_ann else st.session_state.dl_image_size),
+                    training_config=(st.session_state.dl_training_result.to_dict() if st.session_state.dl_training_result else {}),
+                    evaluation_report=st.session_state.dl_evaluation or {},
+                    model_name=export_name,
+                    additional_metadata={"framework": "TensorFlow/Keras", "device": "CPU"},
+                    create_zip=bool(create_zip),
+                )
+                st.session_state.dl_export_result = export_result
+                st.success("Model export completed.")
+            except Exception as error:
+                st.error(f"Model export failed: {error}")
+                st.exception(error)
+
+        if st.session_state.dl_export_result:
+            export_result = st.session_state.dl_export_result
+            st.json(_dl_json_safe(export_result))
+            zip_path = export_result.get("zip_path")
+            if zip_path and Path(zip_path).exists():
+                st.download_button(
+                    "⬇ Download Complete Deployment Package",
+                    data=Path(zip_path).read_bytes(),
+                    file_name=Path(zip_path).name,
+                    mime="application/zip",
+                    key="dl_download_export_zip",
+                    use_container_width=True,
+                )
+            model_path = export_result.get("model_path")
+            if model_path and Path(model_path).exists():
+                st.download_button(
+                    "⬇ Download Keras Model (.keras)",
+                    data=Path(model_path).read_bytes(),
+                    file_name=Path(model_path).name,
+                    mime="application/octet-stream",
+                    key="dl_download_keras_model",
+                )
+
+    st.divider()
+    st.markdown("### Deep Learning Workspace Status")
+    status_cols = st.columns(4)
+    status_cols[0].metric("Dataset", "Loaded" if st.session_state.dl_loaded else "Not loaded")
+    status_cols[1].metric("Preprocessing", "Ready" if st.session_state.dl_prepared else "Pending")
+    status_cols[2].metric("Model", "Trained" if st.session_state.dl_model is not None else "Not trained")
+    status_cols[3].metric("Export", "Ready" if st.session_state.dl_export_result else "Pending")
 
 
 # =====================================================

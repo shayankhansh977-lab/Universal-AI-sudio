@@ -41,3 +41,22 @@ saved_models/*
 .idea/
 .DS_Store
 Thumbs.db
+# Streamlit secrets
+.streamlit/secrets.toml
+
+# Generated training runs
+runs/
+
+# Local backups
+app_backup_before_DL.py
+*_backup.py
+*.bak
+
+# Standalone generated project outputs
+standalone_test/Generated_ML_Project/*.csv
+standalone_test/Generated_ML_Project/*.json
+standalone_test/Generated_ML_Project/.venv_standalone/
+
+# Temporary files
+*.log
+*.tmp
