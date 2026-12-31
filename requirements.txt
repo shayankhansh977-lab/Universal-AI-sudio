@@ -23,3 +23,7 @@ tensorflow==2.22.0
 # YOLO Dependencies
 torch>=2.3.0
 torchvision>=0.18.0
+
+
+numpy==2.5.5
+tensorflow==2.22.1
