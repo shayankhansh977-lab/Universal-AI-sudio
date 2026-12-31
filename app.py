@@ -1,4 +1,3 @@
-
 import streamlit as st
 import streamlit.components.v1 as components
 from pathlib import Path
@@ -30,6 +29,15 @@ from cv_engine.batch_pipeline import CVBatchPipeline
 from cv_engine.workflow_manager import CVWorkflowManager
 from cv_engine.prediction_engine import CVPredictionEngine
 from cv_engine.annotation_review_manager import AnnotationReviewManager
+
+# NumPy compatibility workaround
+if not hasattr(np.issubdtype, "__dict__"):
+    _original_issubdtype = np.issubdtype
+
+    def _issubdtype(arg1, arg2):
+        return _original_issubdtype(arg1, arg2)
+
+    np.issubdtype = _issubdtype
 
 # Deep Learning Engine (TensorFlow / Keras)
 import tensorflow as tf
