@@ -9,7 +9,7 @@ import json
 import uuid
 import zipfile
 import shutil
-
+import tensorflow as tf
 from sklearn.metrics import confusion_matrix
 
 from ml_engine.automl import (
@@ -22,6 +22,7 @@ from ml_engine.automl import (
     train_models,
     export_model
 )
+
 from ml_engine.prediction_generator import generate_prediction_code
 from ml_engine.package_exporter import create_project_zip
 
@@ -30,17 +31,9 @@ from cv_engine.workflow_manager import CVWorkflowManager
 from cv_engine.prediction_engine import CVPredictionEngine
 from cv_engine.annotation_review_manager import AnnotationReviewManager
 
-# NumPy compatibility workaround
-if not hasattr(np.issubdtype, "__dict__"):
-    _original_issubdtype = np.issubdtype
-
-    def _issubdtype(arg1, arg2):
-        return _original_issubdtype(arg1, arg2)
-
-    np.issubdtype = _issubdtype
-
 # Deep Learning Engine (TensorFlow / Keras)
 import tensorflow as tf
+
 from PIL import Image
 from io import BytesIO
 from dl_engine.dataset_loader import DatasetLoader
